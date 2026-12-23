@@ -12,8 +12,7 @@ func InitLedger() {
 	LoadValidators() // didefinisikan di validator.go
 
 	if len(Blockchain) == 0 {
-		genesis := NewBlock(0, []Transaction{}, "0", nil)
-		Blockchain = append(Blockchain, genesis)
+		Blockchain = append(Blockchain, GenesisBlock())
 		SaveBlockchain()
 		fmt.Println("✅ Genesis block created")
 	} else {

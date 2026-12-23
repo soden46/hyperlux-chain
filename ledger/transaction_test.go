@@ -170,3 +170,159 @@ func TestProcessTxListParallelInvalidTxsDoNotChangeState(t *testing.T) {
 		}
 	}
 }
+
+// ===================== Mempool: pending nonce rejection =====================
+
+func TestValidateAndAddToMempool_RejectsPendingNonce(t *testing.T) {
+	resetLedgerState()
+	w := wallet.GenerateWallet()
+	Balances[w.AddressEd] = 1000000
+	NonceTable[w.AddressEd] = 0
+
+	tx1 := NewTransaction(w, testTo, 100)
+	if err := ValidateAndAddToMempool(tx1); err != nil {
+		t.Fatalf("tx1 harus diterima: %v", err)
+	}
+
+	// tx2 dengan From + Nonce yang sama (sudah pending) harus ditolak
+	tx2 := buildTx(t, w, w.AddressEd, testTo, 100, tx1.Fee, tx1.Nonce)
+	if err := ValidateAndAddToMempool(tx2); err == nil {
+		t.Fatal("tx dengan From + Nonce yang sudah pending harus ditolak")
+	}
+
+	// Mempool hanya berisi 1 tx
+	if len(Mempool) != 1 {
+		t.Fatalf("mempool harus berisi 1 tx, isi=%d", len(Mempool))
+	}
+}
+
+func TestValidateAndAddToMempool_SequentialNoncesAccepted(t *testing.T) {
+	resetLedgerState()
+	w := wallet.GenerateWallet()
+	Balances[w.AddressEd] = 1000000
+	NonceTable[w.AddressEd] = 0
+
+	tx1 := NewTransaction(w, testTo, 100) // nonce 1
+	if err := ValidateAndAddToMempool(tx1); err != nil {
+		t.Fatalf("tx1 harus diterima: %v", err)
+	}
+
+	// Setelah tx1 (nonce 1) masuk mempool, NonceTable masih 0.
+	// Untuk menguji sequential, perbarui NonceTable manual seperti saat blok di-apply.
+	NonceTable[w.AddressEd] = tx1.Nonce
+
+	tx2 := buildTx(t, w, w.AddressEd, testTo, 100, tx1.Fee, tx1.Nonce+1) // nonce 2
+	if err := ValidateAndAddToMempool(tx2); err != nil {
+		t.Fatalf("tx2 dengan nonce berikutnya harus diterima: %v", err)
+	}
+
+	if len(Mempool) != 2 {
+		t.Fatalf("mempool harus berisi 2 tx, isi=%d", len(Mempool))
+	}
+}
+
+// ===================== Mempool: PruneMempool =====================
+
+func TestPruneMempool_RemovesDuplicates(t *testing.T) {
+	resetLedgerState()
+	w := wallet.GenerateWallet()
+	Balances[w.AddressEd] = 1000000
+	NonceTable[w.AddressEd] = 0
+
+	tx1 := NewTransaction(w, testTo, 100)
+	_ = ValidateAndAddToMempool(tx1)
+
+	// Duplikat persis (dihasilkan ulang dengan hash yang sama)
+	txDup := buildTx(t, w, w.AddressEd, testTo, 100, tx1.Fee, tx1.Nonce)
+	MempoolMu.Lock()
+	Mempool = append(Mempool, txDup)
+	MempoolMu.Unlock()
+
+	PruneMempool()
+
+	if len(Mempool) != 1 {
+		t.Fatalf("setelah prune, mempool harus 1 tx (duplikat dibuang), isi=%d", len(Mempool))
+	}
+}
+
+func TestPruneMempool_RemovesStaleNonce(t *testing.T) {
+	resetLedgerState()
+	w := wallet.GenerateWallet()
+	Balances[w.AddressEd] = 1000000
+	NonceTable[w.AddressEd] = 0
+
+	tx1 := NewTransaction(w, testTo, 100) // nonce 1
+	_ = ValidateAndAddToMempool(tx1)
+
+	// tx2 dengan nonce 5 (basi/loncat) — langsung dimasukkan ke Mempool untuk diuji prune
+	tx2 := buildTx(t, w, w.AddressEd, testTo, 100, tx1.Fee, 5)
+	MempoolMu.Lock()
+	Mempool = append(Mempool, tx2)
+	MempoolMu.Unlock()
+
+	PruneMempool()
+
+	if len(Mempool) != 1 {
+		t.Fatalf("setelah prune, nonce basi harus dibuang, isi=%d", len(Mempool))
+	}
+}
+
+func TestPruneMempool_RemovesInsufficientBalance(t *testing.T) {
+	resetLedgerState()
+	w := wallet.GenerateWallet()
+	Balances[w.AddressEd] = 10 // saldo tidak cukup untuk tx 100 + fee
+	NonceTable[w.AddressEd] = 0
+
+	tx := buildTx(t, w, w.AddressEd, testTo, 100, 0, 1)
+	tx.Fee = validFee(tx)
+	MempoolMu.Lock()
+	Mempool = append(Mempool, tx)
+	MempoolMu.Unlock()
+
+	PruneMempool()
+
+	if len(Mempool) != 0 {
+		t.Fatalf("setelah prune, tx saldo kurang harus dibuang, isi=%d", len(Mempool))
+	}
+}
+
+func TestPruneMempool_RemovesInvalidSignature(t *testing.T) {
+	resetLedgerState()
+	w := wallet.GenerateWallet()
+	Balances[w.AddressEd] = 1000000
+	NonceTable[w.AddressEd] = 0
+
+	tx := NewTransaction(w, testTo, 100)
+	tx.Signature = "deadbeef" // signature palsu
+	MempoolMu.Lock()
+	Mempool = append(Mempool, tx)
+	MempoolMu.Unlock()
+
+	PruneMempool()
+
+	if len(Mempool) != 0 {
+		t.Fatalf("setelah prune, tx signature salah harus dibuang, isi=%d", len(Mempool))
+	}
+}
+
+func TestPruneMempool_DoesNotChangeBalancesNonceTable(t *testing.T) {
+	resetLedgerState()
+	w := wallet.GenerateWallet()
+	Balances[w.AddressEd] = 1000000
+	NonceTable[w.AddressEd] = 0
+
+	tx := NewTransaction(w, testTo, 100)
+	_ = ValidateAndAddToMempool(tx)
+
+	balBefore := Balances[w.AddressEd]
+	nonceBefore := NonceTable[w.AddressEd]
+
+	PruneMempool()
+
+	if Balances[w.AddressEd] != balBefore {
+		t.Fatal("PruneMempool tidak boleh mengubah Balances")
+	}
+	if NonceTable[w.AddressEd] != nonceBefore {
+		t.Fatal("PruneMempool tidak boleh mengubah NonceTable")
+	}
+}

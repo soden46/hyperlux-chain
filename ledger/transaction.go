@@ -54,18 +54,28 @@ func GetNextNonce(addr string) int {
 // ===================== Mempool Ingest =====================
 
 func ValidateAndAddToMempool(tx Transaction) error {
-	// quick snapshot
-	NonceTableMu.RLock()
+	// Semua cek dan append dilakukan di bawah MempoolMu.Lock yang sama
+	// agar cek pending nonce dan append bersifat atomic (tidak ada race).
+	MempoolMu.Lock()
+	defer MempoolMu.Unlock()
+
+	// Cek nonce pending: From + Nonce yang sudah ada di mempool ditolak.
+	for _, pending := range Mempool {
+		if pending.From == tx.From && pending.Nonce == tx.Nonce {
+			return fmt.Errorf("❌ nonce %d untuk %s sudah pending di mempool", tx.Nonce, tx.From)
+		}
+	}
+
+	// Cek nonce berurutan terhadap NonceTable.
 	expected := NonceTable[tx.From] + 1
-	NonceTableMu.RUnlock()
+	if tx.Nonce != expected {
+		return fmt.Errorf("❌ invalid nonce (expected %d, got %d)", expected, tx.Nonce)
+	}
 
 	BalanceMu.RLock()
 	balance := Balances[tx.From]
 	BalanceMu.RUnlock()
 
-	if tx.Nonce != expected {
-		return fmt.Errorf("❌ invalid nonce (expected %d, got %d)", expected, tx.Nonce)
-	}
 	if balance < tx.Amount+tx.Fee {
 		return fmt.Errorf("❌ insufficient balance")
 	}
@@ -73,10 +83,55 @@ func ValidateAndAddToMempool(tx Transaction) error {
 		return fmt.Errorf("❌ invalid signature")
 	}
 
-	MempoolMu.Lock()
 	Mempool = append(Mempool, tx)
-	MempoolMu.Unlock()
 	return nil
+}
+
+// PruneMempool membuang tx duplikat, nonce basi/loncat, saldo kurang,
+// atau signature salah dari mempool. Tidak mengubah Balances/NonceTable.
+func PruneMempool() {
+	MempoolMu.Lock()
+	defer MempoolMu.Unlock()
+
+	if len(Mempool) == 0 {
+		return
+	}
+
+	seen := make(map[string]struct{}, len(Mempool))
+	filtered := Mempool[:0]
+
+	for _, tx := range Mempool {
+		h := HashTransaction(tx)
+
+		// Duplikat
+		if _, ok := seen[h]; ok {
+			continue
+		}
+		seen[h] = struct{}{}
+
+		// Nonce basi/loncat terhadap NonceTable
+		expected := NonceTable[tx.From] + 1
+		if tx.Nonce != expected {
+			continue
+		}
+
+		// Saldo kurang
+		BalanceMu.RLock()
+		balance := Balances[tx.From]
+		BalanceMu.RUnlock()
+		if balance < tx.Amount+tx.Fee {
+			continue
+		}
+
+		// Signature salah
+		if !VerifyTransaction(tx) {
+			continue
+		}
+
+		filtered = append(filtered, tx)
+	}
+
+	Mempool = filtered
 }
 
 // ===================== Mempool Helpers =====================

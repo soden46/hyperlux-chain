@@ -90,6 +90,9 @@ func CommitBlock() {
 		return // bukan giliran node ini untuk proposen
 	}
 
+	// Bersihkan mempool dari tx rusak/duplikat sebelum mengambil snapshot.
+	ledger.PruneMempool()
+
 	// Ambil snapshot mempool TANPA mengubah state
 	snap := ledger.MempoolSnapshot()
 	if len(snap) == 0 {

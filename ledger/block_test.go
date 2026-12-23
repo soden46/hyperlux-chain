@@ -179,3 +179,42 @@ func TestValidateBlock_InsufficientBalanceRejected(t *testing.T) {
 		t.Fatal("saldo tidak cukup harus ditolak")
 	}
 }
+
+// ===================== InitLedger uses GenesisBlock =====================
+
+func TestInitLedger_UsesGenesisBlock(t *testing.T) {
+	resetBlockState()
+	Blockchain = []Block{} // kosongkan untuk memicu pembuatan genesis
+
+	InitLedger()
+
+	if len(Blockchain) != 1 {
+		t.Fatalf("blockchain harus berisi 1 genesis block, isi=%d", len(Blockchain))
+	}
+	g := Blockchain[0]
+	expected := GenesisBlock()
+	if g.Hash != expected.Hash {
+		t.Fatal("block[0] harus sama dengan GenesisBlock()")
+	}
+	if g.Index != 0 {
+		t.Fatal("genesis index harus 0")
+	}
+	if g.PrevHash != "0" {
+		t.Fatal("genesis prevHash harus '0'")
+	}
+}
+
+// TestInitLedger_Idempotent memastikan memanggil InitLedberg dua kali
+// tidak menambah genesis ganda.
+func TestInitLedger_Idempotent(t *testing.T) {
+	resetBlockState()
+	Blockchain = []Block{}
+
+	InitLedger()
+	firstLen := len(Blockchain)
+
+	InitLedger()
+	if len(Blockchain) != firstLen {
+		t.Fatalf("InitLedger dipanggil dua kali tidak boleh menambah genesis, awal=%d akhir=%d", firstLen, len(Blockchain))
+	}
+}
