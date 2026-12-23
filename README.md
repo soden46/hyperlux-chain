@@ -22,13 +22,13 @@ Hyperlux Chain menggabungkan fondasi L1 cepat dan modular berbasis **Go** dengan
 
 | Dokumen | Fungsi |
 | :--- | :--- |
-| [ARCHITECTURE.md](https://www.google.com/search?q=.%2FARCHITECTURE.md) | Diagram arsitektur Mermaid, alur data IoT & AI, sketsa kontrak `interface` Go/Rust, dan pemetaan `ViNixSync`. |
-| [ROADMAP.md](https://www.google.com/search?q=.%2FROADMAP.md) | Checklist teknis bertahap (**Sprint 0 → v0.1 → v0.2 → v0.3**), *Exit Gate*, dan daftar *Out of Scope*. |
-| [SECURITY.md](https://www.google.com/search?q=.%2FSECURITY.md) | *Threat model* era AI, kebijakan *responsible disclosure*, *bug bounty* v0.1, dan prosedur respons insiden. |
-| [TOKENOMICS.md](https://www.google.com/search?q=.%2FTOKENOMICS.md) | Model dual-unit (`$NATIVE` + *Compute Credits*), *metering* universal PoUW, *staking*, reputasi, & *slashing*. |
-| [docs/PROTOCOL\_SPEC.md](https://www.google.com/search?q=.%2Fdocs%2FPROTOCOL_SPEC.md) | Skema Protobuf (`tx`, `identity`, `ota`, `job`), aturan `CapabilityToken` (`expires_at` wajib), & kode *error*. |
-| [AGENTS.md](https://www.google.com/search?q=.%2FAGENTS.md) | Pedoman kerja, batasan keamanan, dan aturan anti-*scope creep* untuk semua *AI coding agent*. |
-| [CONTRIBUTING.md](https://www.google.com/search?q=.%2FCONTRIBUTING.md) | Setup lokal (Go, `protoc`, Rust), konvensi *branch*/*commit*, dan *checklist* wajib sebelum *Pull Request*. |
+| [ARCHITECTURE.md](./Architecture.md) | Diagram arsitektur Mermaid, alur data IoT & AI, sketsa kontrak `interface` Go/Rust, dan pemetaan `ViNixSync`. |
+| ROADMAP.md (belum dibuat) | Checklist teknis bertahap (**Sprint 0 → v0.1 → v0.2 → v0.3**), *Exit Gate*, dan daftar *Out of Scope*. |
+| [SECURITY.md](./Security.md) | *Threat model* era AI, kebijakan *responsible disclosure*, *bug bounty* v0.1, dan prosedur respons insiden. |
+| [TOKENOMICS.md](./Tokenomics.md) | Model dual-unit (`$NATIVE` + *Compute Credits*), *metering* universal PoUW, *staking*, reputasi, & *slashing*. |
+| docs/PROTOCOL_SPEC.md (belum dibuat) | Skema Protobuf (`tx`, `identity`, `ota`, `job`), aturan `CapabilityToken` (`expires_at` wajib), & kode *error*. |
+| [AGENTS.md](./Agents.md) | Pedoman kerja, batasan keamanan, dan aturan anti-*scope creep* untuk semua *AI coding agent*. |
+| [CONTRIBUTING.md](./Contributing.md) | Setup lokal (Go, `protoc`, Rust), konvensi *branch*/*commit*, dan *checklist* wajib sebelum *Pull Request*. |
 
 ---
 
@@ -71,7 +71,7 @@ hyperlux-chain/
 └── CONTRIBUTING.md         # Panduan kontribusi & standar PR
 ```
 
-> **Direktori target v0.1–v0.3:** `identity/`, `taskrouter/`, `escrow/`, `verifier/`, `docs/ADR/`, dan `edge-agent-rs/` (lihat rinciannya di [ARCHITECTURE.md](https://www.google.com/search?q=.%2FARCHITECTURE.md) dan [ROADMAP.md](https://www.google.com/search?q=.%2FROADMAP.md)).
+> **Direktori target v0.1–v0.3:** `identity/`, `taskrouter/`, `escrow/`, `verifier/`, `docs/ADR/`, dan `edge-agent-rs/` (lihat rinciannya di [ARCHITECTURE.md](./Architecture.md) dan ROADMAP.md (belum dibuat)).
 
 ---
 
@@ -106,14 +106,14 @@ ls cmd/ cli/
 | **v0.2** | Bulan 4–6 | `taskrouter` mode `AiInference`, verifikasi `Optimistic`/`TEE`, API inferensi standar, *fuzzing*, *AI red-teaming*, & *incentivized testnet*. |
 | **v0.3** | Bulan 7–12 | `FederatedTrain` saat *idle*, `GradientAudit`/riset `ZKML`, multi-*subnet* regional, *EVM subnet* opsional, & *guarded mainnet*. |
 
-Detail *checklist* dan *Exit Gate* tiap fase tersedia di [ROADMAP.md](https://www.google.com/search?q=.%2FROADMAP.md).
+Detail *checklist* dan *Exit Gate* tiap fase tersedia di ROADMAP.md (belum dibuat).
 
 ---
 
 ## Prinsip Keamanan & Kontribusi
 
-- **Keamanan:** Semua celah keamanan wajib dilaporkan secara privat mengikuti [SECURITY.md](https://www.google.com/search?q=.%2FSECURITY.md) (bukan GitHub *Issue* publik). Sistem menerapkan *fail-closed*, *CapabilityToken* dengan `expires_at` wajib (fleksibel per *policy* perangkat), *signed OTA* dengan *timelock* 48 jam, dan *Circuit Breaker* per blok.
-- **Kontribusi & AI Agent:** Baca [CONTRIBUTING.md](https://www.google.com/search?q=.%2FCONTRIBUTING.md) untuk konvensi *branch*/*commit*/*PR* dan [AGENTS.md](https://www.google.com/search?q=.%2FAGENTS.md) sebelum menjalankan *AI coding agent* di repositori ini.
+- **Keamanan:** Semua celah keamanan wajib dilaporkan secara privat mengikuti [SECURITY.md](./Security.md) (bukan GitHub *Issue* publik). Sistem menerapkan *fail-closed*, *CapabilityToken* dengan `expires_at` wajib (fleksibel per *policy* perangkat), *signed OTA* dengan *timelock* 48 jam, dan *Circuit Breaker* per blok.
+- **Kontribusi & AI Agent:** Baca [CONTRIBUTING.md](./Contributing.md) untuk konvensi *branch*/*commit*/*PR* dan [AGENTS.md](./Agents.md) sebelum menjalankan *AI coding agent* di repositori ini.
 
 ---
 

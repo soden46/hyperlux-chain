@@ -1,15 +1,15 @@
 # CONTRIBUTING.md — Panduan Kontribusi Hyperlux Chain
 
-Terima kasih sudah ikut membangun **Hyperlux Chain**! Baik kontributor manusia maupun *AI coding agent* wajib mengikuti panduan ini serta membaca [ARCHITECTURE.md](https://www.google.com/search?q=.%2FARCHITECTURE.md) dan [AGENTS.md](https://www.google.com/search?q=.%2FAGENTS.md) sebelum mengirim perubahan.
+Terima kasih sudah ikut membangun **Hyperlux Chain**! Baik kontributor manusia maupun *AI coding agent* wajib mengikuti panduan ini serta membaca [ARCHITECTURE.md](./Architecture.md) dan [AGENTS.md](./Agents.md) sebelum mengirim perubahan.
 
-> **Isu Keamanan?** Jangan buat GitHub *Issue* atau *Pull Request* publik untuk kerentanan keamanan. Ikuti prosedur *responsible disclosure* di [SECURITY.md](https://www.google.com/search?q=.%2FSECURITY.md).
+> **Isu Keamanan?** Jangan buat GitHub *Issue* atau *Pull Request* publik untuk kerentanan keamanan. Ikuti prosedur *responsible disclosure* di [SECURITY.md](./Security.md).
 
 ---
 
 ## 1. Prasyarat & Setup Lokal
 
 - **Go** (sesuai versi di `go.mod`)
-- **Protocol Buffers (`protoc`)** beserta plugin Go (`protoc-gen-go`, `protoc-gen-go-grpc`) untuk perubahan skema di [docs/PROTOCOL\_SPEC.md](https://www.google.com/search?q=.%2Fdocs%2FPROTOCOL_SPEC.md)
+- **Protocol Buffers (`protoc`)** beserta plugin Go (`protoc-gen-go`, `protoc-gen-go-grpc`) untuk perubahan skema di docs/PROTOCOL_SPEC.md (belum dibuat)
 - **Rust (`cargo`, `rustfmt`, `clippy`)** — hanya diperlukan saat bekerja pada `edge-agent-rs/`
 
 ```sh
@@ -30,7 +30,7 @@ go test -race ./...
 ## 2. Alur Kerja & Konvensi *Branch*
 
 1. Selalu buat *branch* baru dari `main` dengan format:
-   - `feat/<nama-singkat>` — fitur baru sesuai fase aktif di [ROADMAP.md](https://www.google.com/search?q=.%2FROADMAP.md)
+   - `feat/<nama-singkat>` — fitur baru sesuai fase aktif di ROADMAP.md (belum dibuat)
    - `fix/<nama-singkat>` — perbaikan *bug*
    - `sec/<nama-singkat>` — penguatan keamanan / *patch* non-publik
    - `docs/<nama-singkat>` — pembaruan dokumentasi
@@ -57,7 +57,7 @@ Gunakan format:
 
 ## 4. Checklist Wajib Sebelum *Pull Request*
 
-- [ ] Perubahan sesuai dengan **fase aktif** di [ROADMAP.md](https://www.google.com/search?q=.%2FROADMAP.md) (hindari *scope creep*).
+- [ ] Perubahan sesuai dengan **fase aktif** di ROADMAP.md (belum dibuat) (hindari *scope creep*).
 - [ ] **Go:** kode sudah terformat (`gofmt`), lolos `go vet ./...`, dan lolos `go test -race ./...`.
 - [ ] **Rust (`edge-agent-rs/`):** lolos `cargo fmt --check`, `cargo clippy -- -D warnings`, dan `cargo test` (tanpa `.unwrap()` di jalur produksi).
 - [ ] **Protobuf:** tidak mengubah atau memakai ulang nomor tag *field* lama (tandai `reserved` jika dihapus).
@@ -78,7 +78,7 @@ Sertakan ringkasan singkat berikut di setiap PR:
 ## 6. Penggunaan *AI Coding Agent*
 
 Kontribusi yang dibantu AI (Codex, Cursor, Claude Code, Gemini, Copilot, dll.) sangat diterima selama:
-- Agent diberi konteks file [AGENTS.md](https://www.google.com/search?q=.%2FAGENTS.md) sebelum mulai bekerja.
+- Agent diberi konteks file [AGENTS.md](./Agents.md) sebelum mulai bekerja.
 - Kontributor manusia tetap meninjau seluruh *diff*, memahami dampaknya, dan menjalankan pengujian lokal sebelum membuka PR.
 
 ---

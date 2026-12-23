@@ -2,7 +2,7 @@
 
 > **Status Proyek:** `Prototype / v0.1 Development`  
 > **Berlaku untuk:** Seluruh komponen di [`hyperlux-chain`](https://github.com/soden46/hyperlux-chain) (Go L1 Core) dan `edge-agent-rs/` (Rust/Wasm Edge Daemon).  
-> **Referensi Arsitektur:** [ARCHITECTURE.md](https://www.google.com/search?q=.%2FARCHITECTURE.md) & [AGENTS.md](https://www.google.com/search?q=.%2FAGENTS.md).
+> **Referensi Arsitektur:** [ARCHITECTURE.md](./Architecture.md) & [AGENTS.md](./Agents.md).
 
 ---
 

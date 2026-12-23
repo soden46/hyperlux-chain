@@ -2,7 +2,7 @@
 
 > **Status:** `Draft v1.0 (Pre-Sprint 0)`  
 > **Token Native Resmi:** *(Nama & ticker final masih ditentukan — sementara ditulis sebagai **`$NATIVE`** / placeholder di dokumen ini)*  
-> **Referensi Terkait:** [ARCHITECTURE.md](https://www.google.com/search?q=.%2FARCHITECTURE.md), [ROADMAP.md](https://www.google.com/search?q=.%2FROADMAP.md), [SECURITY.md](https://www.google.com/search?q=.%2FSECURITY.md)
+> **Referensi Terkait:** [ARCHITECTURE.md](./Architecture.md), ROADMAP.md (belum dibuat), [SECURITY.md](./Security.md)
 
 ---
 
@@ -51,7 +51,7 @@ Setiap kali satu *job* (IoT atau AI) lolos verifikasi bukti kerja di `verifier/`
 
 - **Operator *Worker / Edge Node* (Mayoritas):** Mengkompensasi *bandwidth*, *storage*, listrik, dan perangkat keras (*Proof of Useful Work* / PoUW).
 - **Root Validator Network:** Mengamankan konsensus (`PoH + BFT/PoS`), pengurutan transaksi, dan penyelesaian *escrow*.
-- **Security & Bug Bounty Treasury:** Mendanai *continuous fuzzing*, audit eksternal, dan program *bug bounty* saat *guarded mainnet* (selaras dengan [SECURITY.md](https://www.google.com/search?q=.%2FSECURITY.md)).
+- **Security & Bug Bounty Treasury:** Mendanai *continuous fuzzing*, audit eksternal, dan program *bug bounty* saat *guarded mainnet* (selaras dengan [SECURITY.md](./Security.md)).
 - **Protokol Burn (Opsional/Dinamis):** Sebagian kecil *fee* dasar dibakar untuk menjaga kelangkaan sehat `$NATIVE` saat adopsi tinggi.
 
 *(Rasio persentase final — misalnya 75% Worker / 15% Validator / 5% Security Treasury / 5% Burn — akan dikunci sebelum *incentivized testnet* v0.2.)*
@@ -89,3 +89,62 @@ Untuk melindungi jaringan dari serangan *Sybil* dan *data poisoning* tanpa memak
 - [ ] **Rasio Distribusi *Fee*** (*Worker* vs *Validator* vs *Security Treasury* vs *Burn*).
 - [ ] **Persentase Alokasi *Genesis*** (Komunitas & *Edge Node Incentives*, Ekosistem/Grants, *Core Contributors* dengan *vesting*, *Security Reserve*).
 - [ ] **Tarif Referensi *Compute Credits*** per `MB`, `GB-bulan`, `ms`/`token`, dan putaran *training*.
+---
+
+## 8. Desain Fee (RENCANA, belum diimplementasi)
+
+> **Status:** Rencana - belum diimplementasi dalam kode.
+
+### 8.1 Prinsip
+
+Semurah mungkin tanpa merugi. Biaya operasional jaringan harus ditutupi oleh fee yang dibayarkan pengguna, tetapi tarif harus serendah mungkin agar layanan terjangkau.
+
+### 8.2 Rumus Fee Minimum
+
+```
+fee minimum = (biaya bulanan - subsidi) / transaksi per bulan
+```
+
+### 8.3 Contoh dengan Asumsi
+
+Asumsi: 4 validator x $300 = $1.200/bulan, 1 bulan = 30 hari, tanpa gaji, monitoring, audit, margin.
+
+| TPS | Transaksi/bulan | Fee minimum |
+| :-- | :-- | :-- |
+| 1 TPS | 2,6 juta tx | $0,00046 |
+| 10 TPS | 26 juta tx | $0,000046 |
+| 100 TPS | 260 juta tx | $0,0000046 |
+| 1.000 TPS | 2,6 miliar tx | $0,00000046 |
+
+### 8.4 Tarif Tetap per Jenis Transaksi dalam Compute Credits
+
+Tarif ditetapkan tetap per jenis transaksi, dinyatakan dalam Compute Credits. Nilai tarif pasti per satuan akan dikalibrasi melalui pengujian beban nyata (selaras dengan bagian 3).
+
+### 8.5 Lantai Minimum Anti-Spam
+
+Lantai minimum (floor) fee diterapkan untuk mencegah spam. Nilai lantai minimum: TBD.
+
+### 8.6 Penyesuaian Dinamis
+
+- Naik saat blok penuh.
+- Turun saat blok longgar.
+- User menetapkan max_fee (field tambahan 8 byte) untuk membatasi biaya maksimum yang bersedia dibayar.
+
+### 8.7 Reverse Gas
+
+- Developer deposit credits.
+- User tidak bayar langsung.
+- Selaras dengan prinsip Reverse Gas pada bagian 1.
+
+### 8.8 Subsidi Awal
+
+- Subsidi awal dari treasury/reward.
+- Jadwal berkurang secara bertahap (disinflationary).
+- Selaras dengan guardrail ekonomi pada bagian 6.
+
+### 8.9 Kondisi Kode Saat Ini
+
+- Fee = 1 token per byte JSON (di CalculateFee pada ledger/transaction.go).
+- Reward tetap = 5 token per blok (di AddBlockWithTxs pada ledger/block.go).
+- Keduanya belum dikaitkan ke biaya operasional riil.
+- Angka tarif pasti, lantai minimum, jadwal subsidi, dan batas max_fee: TBD.

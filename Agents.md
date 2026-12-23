@@ -1,8 +1,8 @@
 # AGENTS.md — Pedoman Pengembangan AI Agent untuk Hyperlux Chain
 
 > **Berlaku untuk:** Semua AI coding agent (Codex, Cursor, Claude Code, Gemini, Copilot, dll.)  
-> **Sumber Kebenaran Utama:** Baca [ARCHITECTURE.md](https://www.google.com/search?q=.%2FARCHITECTURE.md) sebelum melakukan perubahan struktural.  
-> **Basis Repo:** [`hyperlux-chain`](https://github.com/soden46/hyperlux-chain) (Go 100%, Root L1 Core) & [edge-agent-rs/](https://www.google.com/search?q=.%2Fedge-agent-rs%2F) (Rust/Wasm, *edge daemon* & *sandbox runtime*).
+> **Sumber Kebenaran Utama:** Baca [ARCHITECTURE.md](./Architecture.md) sebelum melakukan perubahan struktural.  
+> **Basis Repo:** [`hyperlux-chain`](https://github.com/soden46/hyperlux-chain) (Go 100%, Root L1 Core) & edge-agent-rs/ (belum dibuat) (Rust/Wasm, *edge daemon* & *sandbox runtime*).
 
 ---
 
@@ -26,7 +26,7 @@ Setiap kali menerima tugas coding, ikuti urutan ini:
 2. **Rencana Singkat Sebelum Edit Besar:** Untuk perubahan lintas lebih dari 2 file atau perubahan arsitektur, tuliskan rencana singkat (file yang disentuh, alasan, dampak ke *interface* lain) sebelum mulai menulis kode.
 3. **Perubahan Minimal & Terfokus (*Minimal Diff*):** Ubah hanya bagian yang diperlukan untuk menyelesaikan tugas. Jangan melakukan *refactor* massal, mengubah format file yang tidak terkait, atau mengganti arsitektur yang sudah berjalan tanpa izin.
 4. **Verifikasi Otomatis:** Setelah mengubah kode, selalu jalankan *build* dan pengujian relevan (`go test ./...`, `go vet ./...`, atau `cargo test` untuk Rust). Laporkan hasil jujur—jangan mengklaim lulus jika belum dijalankan atau masih ada *error*.
-5. **Dokumentasi Sinkron:** Jika menambah paket, *interface*, atau mengubah kontrak API/protokol, perbarui [ARCHITECTURE.md](https://www.google.com/search?q=.%2FARCHITECTURE.md) pada perubahan yang sama.
+5. **Dokumentasi Sinkron:** Jika menambah paket, *interface*, atau mengubah kontrak API/protokol, perbarui [ARCHITECTURE.md](./Architecture.md) pada perubahan yang sama.
 
 ---
 

@@ -2,7 +2,7 @@
 
 > **Status:** `Draft v1.0 (Pre-v0.1 Implementation)`  
 > **Serialisasi Jaringan (P2P / gRPC):** **Protocol Buffers (`proto3`)** — dipilih agar ringkas untuk *edge device* IoT dan konsisten lintas bahasa (**Go** di `hyperlux-chain` & **Rust** di `edge-agent-rs`).  
-> **Referensi Terkait:** [ARCHITECTURE.md](https://www.google.com/search?q=.%2FARCHITECTURE.md), [AGENTS.md](https://www.google.com/search?q=.%2FAGENTS.md), [SECURITY.md](https://www.google.com/search?q=.%2FSECURITY.md)
+> **Referensi Terkait:** [ARCHITECTURE.md](./Architecture.md), [AGENTS.md](./Agents.md), [SECURITY.md](./Security.md)
 
 ---
 
