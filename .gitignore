@@ -3,7 +3,7 @@
 # File database LevelDB
 # Ini berisi state blockchain, mempool, dll. Data ini bersifat lokal dan tidak boleh di-commit.
 /hyperlux.db/
-/hyperlux_db/
+hyperlux_db/
 
 # File-file yang berisi kunci privat dan informasi validator
 # Direktori ini sangat penting untuk dikecualikan demi keamanan.
