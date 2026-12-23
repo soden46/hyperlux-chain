@@ -26,11 +26,18 @@ type Wallet struct {
 	PrivSec    *secp256k1.PrivateKey
 }
 
+// AddressFromPubEd menurunkan Ed25519 address dari public key.
+// Format: "hlcEd" + hex(SHA-256(pubkey)[:20]).
+func AddressFromPubEd(pub ed25519.PublicKey) string {
+	h := sha256.Sum256(pub)
+	return "hlcEd" + hex.EncodeToString(h[:20])
+}
+
 // GenerateWallet membuat wallet baru dengan Ed25519 + secp256k1
 func GenerateWallet() *Wallet {
 	// ===== Ed25519 =====
 	pubEd, privEd, _ := ed25519.GenerateKey(nil)
-	addrEd := "hlcEd" + hex.EncodeToString(pubEd[:4])
+	addrEd := AddressFromPubEd(pubEd)
 
 	// ===== secp256k1 =====
 	privSec, err := secp256k1.GeneratePrivateKey()
@@ -87,8 +94,14 @@ func LoadWallet(filename string) (*Wallet, error) {
 	privSec := secp256k1.PrivKeyFromBytes(privSecBytes)
 	pubSec, _ := hex.DecodeString(m["pub_sec"])
 
+	// Hitung address dari public key dan verifikasi kecocokan dengan yang disimpan.
+	computedEd := AddressFromPubEd(ed25519.PublicKey(pubEd))
+	if m["address_ed"] != "" && m["address_ed"] != computedEd {
+		return nil, fmt.Errorf("address_ed %s tidak cocok dengan public key (harus %s)", m["address_ed"], computedEd)
+	}
+
 	return &Wallet{
-		AddressEd:  m["address_ed"],
+		AddressEd:  computedEd,
 		PubEd:      ed25519.PublicKey(pubEd),
 		PrivEd:     ed25519.PrivateKey(privEd),
 		AddressSec: m["address_sec"],

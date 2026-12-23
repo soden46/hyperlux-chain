@@ -1,6 +1,7 @@
 package ledger
 
 import (
+	"crypto/ed25519"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -77,7 +78,24 @@ func LoadValidators() {
 		fmt.Println("⚠️ LoadValidators warn:", err)
 		return
 	}
-	Validators = list
+
+	valid := make([]ValidatorDef, 0, len(list))
+	for _, v := range list {
+		pubBytes, err := hex.DecodeString(v.PubKey)
+		if err != nil {
+			fmt.Printf("⚠️ LoadValidators GAGAL: %s pubkey hex invalid\n", v.Address)
+			Validators = nil
+			return
+		}
+		computed := wallet.AddressFromPubEd(ed25519.PublicKey(pubBytes))
+		if v.Address != computed {
+			fmt.Printf("⚠️ LoadValidators GAGAL: %s address tidak cocok dengan public key (harus %s)\n", v.Address, computed)
+			Validators = nil
+			return
+		}
+		valid = append(valid, v)
+	}
+	Validators = valid
 }
 
 func SaveValidators() {

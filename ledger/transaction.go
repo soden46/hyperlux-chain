@@ -339,7 +339,7 @@ func VerifyTransaction(tx Transaction) bool {
 		return false
 	}
 
-	if tx.From != "hlcEd"+hex.EncodeToString(pubBytes[:4]) {
+	if tx.From != wallet.AddressFromPubEd(ed25519.PublicKey(pubBytes)) {
 		return false
 	}
 

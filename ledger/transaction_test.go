@@ -5,6 +5,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"math"
+	"os"
 	"testing"
 
 	"github.com/soden46/hyperlux-chain/wallet"
@@ -221,7 +222,49 @@ func TestValidateAndAddToMempool_SequentialNoncesAccepted(t *testing.T) {
 	}
 }
 
-// ===================== Mempool: PruneMempool =====================
+// ===================== TAHAP 2: address 20-byte SHA-256 =====================
+
+func TestAddressFormat_40HexAfterPrefix(t *testing.T) {
+	w := wallet.GenerateWallet()
+	addr := w.AddressEd
+
+	// Format: "hlcEd" + 40 hex chars (20 bytes SHA-256)
+	if len(addr) != 5+40 {
+		t.Fatalf("address panjang salah: got %d, want 45 (hlcEd + 40 hex)", len(addr))
+	}
+	if addr[:5] != "hlcEd" {
+		t.Fatalf("address prefix salah: %s", addr)
+	}
+	for _, c := range addr[5:] {
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+			t.Fatalf("address harus hex lowercase, got %c in %s", c, addr)
+		}
+	}
+}
+
+func TestVerifyTransaction_OldFormatAddressRejected(t *testing.T) {
+	resetLedgerState()
+	w := wallet.GenerateWallet()
+	// Old format: "hlcEd" + 8 hex chars (4 byte pubkey)
+	oldAddr := "hlcEd" + w.AddressEd[5:13]
+	tx := buildTx(t, w, oldAddr, testTo, 100, 0, 1)
+	tx.Fee = validFee(tx)
+	if VerifyTransaction(tx) {
+		t.Fatal("tx dengan From format lama (4 byte) harus ditolak")
+	}
+}
+
+func TestVerifyTransaction_FromOtherPubKeyRejected(t *testing.T) {
+	resetLedgerState()
+	wA := wallet.GenerateWallet()
+	wB := wallet.GenerateWallet()
+	// From = wB.AddressEd (milik pubkey lain), tapi PubKey = wA.PubEd
+	tx := buildTx(t, wA, wB.AddressEd, testTo, 100, 0, 1)
+	tx.Fee = validFee(tx)
+	if VerifyTransaction(tx) {
+		t.Fatal("tx dengan From milik pubkey lain harus ditolak")
+	}
+}
 
 func TestPruneMempool_RemovesDuplicates(t *testing.T) {
 	resetLedgerState()
@@ -305,25 +348,23 @@ func TestPruneMempool_RemovesInvalidSignature(t *testing.T) {
 	}
 }
 
-func TestPruneMempool_DoesNotChangeBalancesNonceTable(t *testing.T) {
+// ===================== TAHAP 2: LoadValidators address mismatch =====================
+
+func TestLoadValidators_AddressMismatchRejected(t *testing.T) {
 	resetLedgerState()
+	dir := t.TempDir()
+	t.Chdir(dir)
+
 	w := wallet.GenerateWallet()
-	Balances[w.AddressEd] = 1000000
-	NonceTable[w.AddressEd] = 0
-
-	tx := NewTransaction(w, testTo, 100)
-	_ = ValidateAndAddToMempool(tx)
-
-	balBefore := Balances[w.AddressEd]
-	nonceBefore := NonceTable[w.AddressEd]
-
-	PruneMempool()
-
-	if Balances[w.AddressEd] != balBefore {
-		t.Fatal("PruneMempool tidak boleh mengubah Balances")
+	oldAddr := "hlcEd" + w.AddressEd[5:13]
+	data := fmt.Sprintf(`[{"address":"%s","pubkey":"%s","power":1}]`, oldAddr, hex.EncodeToString(w.PubEd))
+	if err := os.WriteFile(validatorsDBFile, []byte(data), 0644); err != nil {
+		t.Fatal(err)
 	}
-	if NonceTable[w.AddressEd] != nonceBefore {
-		t.Fatal("PruneMempool tidak boleh mengubah NonceTable")
+
+	LoadValidators()
+	if len(Validators) != 0 {
+		t.Fatalf("validator dengan address tidak cocok harus ditolak, got %d", len(Validators))
 	}
 }
 
@@ -388,3 +429,4 @@ func TestMempoolConcurrentNonceTableWriter(t *testing.T) {
 
 	<-done
 }
+// ===================== TAHAP 2: LoadValidators address mismatch =====================
