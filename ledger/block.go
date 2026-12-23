@@ -1,6 +1,7 @@
 package ledger
 
 import (
+	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -18,6 +19,7 @@ type Block struct {
 	Hash         string        `json:"hash"`
 	MerkleRoot   string        `json:"merkle_root"`
 	Proposer     string        `json:"proposer"` // validator address
+	Signature    string        `json:"signature"` // proposer signature of block hash
 	Transactions []Transaction `json:"transactions"`
 }
 
@@ -60,6 +62,21 @@ func hashBlockHeader(idx int, ts int64, prev, merkle, proposer string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// GenesisBlock returns the deterministic genesis block (Timestamp 0),
+// so every node computes the same genesis hash.
+func GenesisBlock() Block {
+	h := hashBlockHeader(0, 0, "0", "", "")
+	return Block{
+		Index:        0,
+		Timestamp:    0,
+		PrevHash:     "0",
+		Hash:         h,
+		MerkleRoot:   "",
+		Proposer:     "",
+		Transactions: []Transaction{},
+	}
+}
+
 func NewBlock(index int, txs []Transaction, prevHash string, proposerWallet *wallet.Wallet) Block {
 	ts := time.Now().Unix()
 	proposer := ""
@@ -91,8 +108,7 @@ func AddCheckpoint(b Block) {
 // AddBlock (legacy/dev): ambil TX dari mempool tanpa validasi batch state.
 func AddBlock(val *ValidatorDef, valWallet *wallet.Wallet) Block {
 	if len(Blockchain) == 0 {
-		genesis := NewBlock(0, []Transaction{}, "0", nil)
-		Blockchain = append(Blockchain, genesis)
+		Blockchain = append(Blockchain, GenesisBlock())
 	}
 
 	last := Blockchain[len(Blockchain)-1]
@@ -120,14 +136,20 @@ func AddBlock(val *ValidatorDef, valWallet *wallet.Wallet) Block {
 }
 
 // AddBlockWithTxs: commit block menggunakan TX valid & bagi fee + reward.
-func AddBlockWithTxs(val *ValidatorDef, _ *wallet.Wallet, txs []Transaction) Block {
+func AddBlockWithTxs(val *ValidatorDef, proposerWallet *wallet.Wallet, txs []Transaction) Block {
 	if len(Blockchain) == 0 {
-		genesis := NewBlock(0, []Transaction{}, "0", nil)
-		Blockchain = append(Blockchain, genesis)
+		Blockchain = append(Blockchain, GenesisBlock())
 	}
 
 	last := Blockchain[len(Blockchain)-1]
-	newBlock := NewBlock(len(Blockchain), txs, last.Hash, nil)
+	newBlock := NewBlock(len(Blockchain), txs, last.Hash, proposerWallet)
+
+	// tanda tangan hash blok oleh proposer
+	if proposerWallet != nil {
+		sig := proposerWallet.SignEd([]byte(newBlock.Hash))
+		newBlock.Signature = hex.EncodeToString(sig)
+	}
+
 	Blockchain = append(Blockchain, newBlock)
 
 	// fee & reward tetap
@@ -147,4 +169,86 @@ func AddBlockWithTxs(val *ValidatorDef, _ *wallet.Wallet, txs []Transaction) Blo
 		newBlock.MerkleRoot, newBlock.Timestamp)
 
 	return newBlock
+}
+
+// ValidateBlock memverifikasi blok tanpa mengubah state.
+func ValidateBlock(b Block) bool {
+	if len(Blockchain) == 0 {
+		return false
+	}
+
+	// 1. Index harus menantu puncak rantai
+	if b.Index != len(Blockchain) {
+		return false
+	}
+
+	// 2. PrevHash harus sama dengan hash blok terakhir
+	last := Blockchain[len(Blockchain)-1]
+	if b.PrevHash != last.Hash {
+		return false
+	}
+
+	// 3. MerkleRoot harus cocok dengan transaksi
+	if b.MerkleRoot != ComputeMerkleRoot(b.Transactions) {
+		return false
+	}
+
+	// 4. Hash harus cocok dengan header
+	if b.Hash != hashBlockHeader(b.Index, b.Timestamp, b.PrevHash, b.MerkleRoot, b.Proposer) {
+		return false
+	}
+
+	// 5. Proposer harus terdaftar di registry
+	pubKeyHex := ""
+	for _, v := range Validators {
+		if v.Address == b.Proposer {
+			pubKeyHex = v.PubKey
+			break
+		}
+	}
+	if pubKeyHex == "" {
+		return false
+	}
+
+	// 6. Signature blok diverifikasi dengan PubKey dari registry (bukan dari blok)
+	pubBytes, err1 := hex.DecodeString(pubKeyHex)
+	sigBytes, err2 := hex.DecodeString(b.Signature)
+	if err1 != nil || err2 != nil {
+		return false
+	}
+	if len(pubBytes) != ed25519.PublicKeySize {
+		return false
+	}
+	if !ed25519.Verify(ed25519.PublicKey(pubBytes), []byte(b.Hash), sigBytes) {
+		return false
+	}
+
+	// 7. Setiap transaksi valid, nonce berurutan per pengirim, saldo cukup
+	nonceSnap := make(map[string]int)
+	balSnap := make(map[string]int)
+	for _, tx := range b.Transactions {
+		if !VerifyTransaction(tx) {
+			return false
+		}
+		exp := NonceTable[tx.From]
+		if v, ok := nonceSnap[tx.From]; ok {
+			exp = v
+		}
+		if tx.Nonce != exp+1 {
+			return false
+		}
+		nonceSnap[tx.From] = tx.Nonce
+
+		cost := tx.Amount + tx.Fee
+		avail := Balances[tx.From]
+		if v, ok := balSnap[tx.From]; ok {
+			avail = v
+		}
+		if avail < cost {
+			return false
+		}
+		balSnap[tx.From] = avail - cost
+	}
+
+	return true
 }

@@ -1,6 +1,7 @@
 package ledger
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -14,6 +15,7 @@ import (
 
 type ValidatorDef struct {
 	Address string `json:"address"`
+	PubKey  string `json:"pubkey"`
 	Stake   int    `json:"stake"`
 }
 
@@ -368,6 +370,7 @@ func FixValidators() {
 			if err == nil {
 				Validators = append(Validators, ValidatorDef{
 					Address: w.AddressEd,
+					PubKey:  hex.EncodeToString(w.PubEd),
 					Stake:   100000,
 				})
 				fmt.Printf("✅ %s terdaftar (import dari %s)\n", w.AddressEd, f.Name())
@@ -384,6 +387,7 @@ func FixValidators() {
 			if err := w.SaveToFile(filename); err == nil {
 				Validators = append(Validators, ValidatorDef{
 					Address: w.AddressEd,
+					PubKey:  hex.EncodeToString(w.PubEd),
 					Stake:   100000,
 				})
 				fmt.Printf("✅ %s dibuat & terdaftar (validators/%s.json)\n", w.AddressEd, w.AddressEd)

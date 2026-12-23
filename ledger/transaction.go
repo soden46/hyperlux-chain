@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math"
 	"runtime"
 	"sort"
 
@@ -241,12 +242,34 @@ func CalculateFee(tx Transaction) int {
 }
 
 func VerifyTransaction(tx Transaction) bool {
-	data := fmt.Sprintf("%s|%s|%d|%d", tx.From, tx.To, tx.Amount, tx.Nonce)
+	if tx.Amount <= 0 {
+		return false
+	}
+
+	feeCopy := tx
+	feeCopy.Fee = 0
+	if tx.Fee != CalculateFee(feeCopy) {
+		return false
+	}
+
+	if tx.Amount > math.MaxInt-tx.Fee {
+		return false
+	}
+
 	pubBytes, err1 := hex.DecodeString(tx.PubKey)
 	sigBytes, err2 := hex.DecodeString(tx.Signature)
 	if err1 != nil || err2 != nil {
 		return false
 	}
+	if len(pubBytes) != ed25519.PublicKeySize {
+		return false
+	}
+
+	if tx.From != "hlcEd"+hex.EncodeToString(pubBytes[:4]) {
+		return false
+	}
+
+	data := fmt.Sprintf("%s|%s|%d|%d", tx.From, tx.To, tx.Amount, tx.Nonce)
 	return ed25519.Verify(ed25519.PublicKey(pubBytes), []byte(data), sigBytes)
 }
 

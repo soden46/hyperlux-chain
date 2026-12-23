@@ -1,0 +1,181 @@
+package ledger
+
+import (
+	"encoding/hex"
+	"testing"
+
+	"github.com/soden46/hyperlux-chain/wallet"
+)
+
+func resetBlockState() {
+	Balances = map[string]int{}
+	NonceTable = map[string]int{}
+	Mempool = []Transaction{}
+	Blockchain = []Block{GenesisBlock()}
+	Validators = []ValidatorDef{}
+}
+
+func makeProposer(t *testing.T) *wallet.Wallet {
+	t.Helper()
+	w := wallet.GenerateWallet()
+	Validators = append(Validators, ValidatorDef{
+		Address: w.AddressEd,
+		PubKey:  hex.EncodeToString(w.PubEd),
+		Stake:   100000,
+	})
+	Balances[w.AddressEd] = 1000000
+	NonceTable[w.AddressEd] = 0
+	return w
+}
+
+func buildSignedBlock(t *testing.T, proposer *wallet.Wallet, txs []Transaction, index int, prevHash string) Block {
+	t.Helper()
+	mr := ComputeMerkleRoot(txs)
+	h := hashBlockHeader(index, 0, prevHash, mr, proposer.AddressEd)
+	block := Block{
+		Index:        index,
+		Timestamp:    0,
+		PrevHash:     prevHash,
+		Hash:         h,
+		MerkleRoot:   mr,
+		Proposer:     proposer.AddressEd,
+		Transactions: txs,
+	}
+	sig := proposer.SignEd([]byte(block.Hash))
+	block.Signature = hex.EncodeToString(sig)
+	return block
+}
+
+func validBlockTx(t *testing.T, proposer *wallet.Wallet, nonce int) Transaction {
+	t.Helper()
+	tx := buildTx(t, proposer, proposer.AddressEd, testTo, 100, 0, nonce)
+	tx.Fee = validFee(tx)
+	return tx
+}
+
+func TestValidateBlock_ValidAccepted(t *testing.T) {
+	resetBlockState()
+	proposer := makeProposer(t)
+	tx := validBlockTx(t, proposer, 1)
+	block := buildSignedBlock(t, proposer, []Transaction{tx}, 1, Blockchain[0].Hash)
+
+	balBefore := Balances[proposer.AddressEd]
+	nonceBefore := NonceTable[proposer.AddressEd]
+
+	if !ValidateBlock(block) {
+		t.Fatal("blok valid harus diterima")
+	}
+	if Balances[proposer.AddressEd] != balBefore {
+		t.Fatal("ValidateBlock tidak boleh mengubah saldo")
+	}
+	if NonceTable[proposer.AddressEd] != nonceBefore {
+		t.Fatal("ValidateBlock tidak boleh mengubah nonce")
+	}
+}
+
+func TestValidateBlock_GenesisDeterministik(t *testing.T) {
+	g1 := GenesisBlock()
+	g2 := GenesisBlock()
+	if g1.Hash != g2.Hash {
+		t.Fatal("genesis harus deterministik (hash sama)")
+	}
+	if g1.Timestamp != 0 {
+		t.Fatal("genesis timestamp harus 0")
+	}
+}
+
+func TestValidateBlock_BadIndexRejected(t *testing.T) {
+	resetBlockState()
+	proposer := makeProposer(t)
+	tx := validBlockTx(t, proposer, 1)
+	block := buildSignedBlock(t, proposer, []Transaction{tx}, 99, Blockchain[0].Hash)
+	if ValidateBlock(block) {
+		t.Fatal("index salah harus ditolak")
+	}
+}
+
+func TestValidateBlock_BadPrevHashRejected(t *testing.T) {
+	resetBlockState()
+	proposer := makeProposer(t)
+	tx := validBlockTx(t, proposer, 1)
+	block := buildSignedBlock(t, proposer, []Transaction{tx}, 1, "salah-prev-hash")
+	if ValidateBlock(block) {
+		t.Fatal("prevHash salah harus ditolak")
+	}
+}
+
+func TestValidateBlock_BadMerkleRootRejected(t *testing.T) {
+	resetBlockState()
+	proposer := makeProposer(t)
+	tx := validBlockTx(t, proposer, 1)
+	block := buildSignedBlock(t, proposer, []Transaction{tx}, 1, Blockchain[0].Hash)
+	block.MerkleRoot = "salah-merkle"
+	if ValidateBlock(block) {
+		t.Fatal("merkleRoot salah harus ditolak")
+	}
+}
+
+func TestValidateBlock_BadHashRejected(t *testing.T) {
+	resetBlockState()
+	proposer := makeProposer(t)
+	tx := validBlockTx(t, proposer, 1)
+	block := buildSignedBlock(t, proposer, []Transaction{tx}, 1, Blockchain[0].Hash)
+	block.Hash = "salah-hash"
+	if ValidateBlock(block) {
+		t.Fatal("hash salah harus ditolak")
+	}
+}
+
+func TestValidateBlock_UnregisteredProposerRejected(t *testing.T) {
+	resetBlockState()
+	proposer := wallet.GenerateWallet() // tidak terdaftar
+	tx := validBlockTx(t, proposer, 1)
+	block := buildSignedBlock(t, proposer, []Transaction{tx}, 1, Blockchain[0].Hash)
+	if ValidateBlock(block) {
+		t.Fatal("proposer yang tidak terdaftar harus ditolak")
+	}
+}
+
+func TestValidateBlock_BadSignatureRejected(t *testing.T) {
+	resetBlockState()
+	proposer := makeProposer(t)
+	tx := validBlockTx(t, proposer, 1)
+	block := buildSignedBlock(t, proposer, []Transaction{tx}, 1, Blockchain[0].Hash)
+	block.Signature = "deadbeef"
+	if ValidateBlock(block) {
+		t.Fatal("signature blok salah harus ditolak")
+	}
+}
+
+func TestValidateBlock_InvalidTxRejected(t *testing.T) {
+	resetBlockState()
+	proposer := makeProposer(t)
+	tx := buildTx(t, proposer, proposer.AddressEd, testTo, 0, 0, 1)
+	tx.Fee = validFee(tx) // amount 0 tetap invalid meski fee valid
+	block := buildSignedBlock(t, proposer, []Transaction{tx}, 1, Blockchain[0].Hash)
+	if ValidateBlock(block) {
+		t.Fatal("transaksi invalid harus menolak blok")
+	}
+}
+
+func TestValidateBlock_BadNonceRejected(t *testing.T) {
+	resetBlockState()
+	proposer := makeProposer(t)
+	tx := buildTx(t, proposer, proposer.AddressEd, testTo, 100, 0, 5) // nonce 5, diharapkan 1
+	tx.Fee = validFee(tx)
+	block := buildSignedBlock(t, proposer, []Transaction{tx}, 1, Blockchain[0].Hash)
+	if ValidateBlock(block) {
+		t.Fatal("nonce berurutan salah harus ditolak")
+	}
+}
+
+func TestValidateBlock_InsufficientBalanceRejected(t *testing.T) {
+	resetBlockState()
+	proposer := makeProposer(t)
+	Balances[proposer.AddressEd] = 10 // saldo tidak cukup
+	tx := validBlockTx(t, proposer, 1)
+	block := buildSignedBlock(t, proposer, []Transaction{tx}, 1, Blockchain[0].Hash)
+	if ValidateBlock(block) {
+		t.Fatal("saldo tidak cukup harus ditolak")
+	}
+}
