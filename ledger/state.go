@@ -96,8 +96,7 @@ func TryVote(height int, addr string) error {
 	}
 
 	if db == nil {
-		// DB not initialized, keep in memory only
-		return nil
+		return fmt.Errorf("database not initialized")
 	}
 
 	wo := &opt.WriteOptions{Sync: true}

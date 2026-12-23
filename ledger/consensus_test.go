@@ -2,7 +2,6 @@ package ledger
 
 import (
 	"encoding/hex"
-	"fmt"
 	"os"
 	"testing"
 
@@ -708,9 +707,22 @@ func TestApplyBlock_ConcurrentSameBlock(t *testing.T) {
 	}
 }
 
-// ================== Helper to ensure go test compiles ==================
+// ================== TEST: TryVote with nil db ==================
 
-func TestConsensusTestHelper(t *testing.T) {
-	// Ensures fmt is used
-	_ = fmt.Sprintf("%d", 1)
+func TestTryVote_DBNilError(t *testing.T) {
+	resetConsensusTestGlobals()
+	wallets := setupTestValidators(t, 3)
+
+	// Ensure db is nil
+	if db != nil {
+		_ = db.Close()
+		db = nil
+	}
+
+	err := TryVote(1, wallets[0].AddressEd)
+	if err == nil {
+		t.Fatal("TryVote with nil db should return error")
+	}
 }
+
+
