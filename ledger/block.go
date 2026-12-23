@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"sync"
 	"time"
 
 	"github.com/soden46/hyperlux-chain/wallet"
@@ -26,6 +27,7 @@ type Block struct {
 }
 
 var Blockchain []Block
+var ChainMu sync.Mutex
 
 // ================== Helpers ==================
 
@@ -325,7 +327,8 @@ func DecodeQuorumCert(s string) (*QuorumCert, error) {
 }
 
 // VerifyQuorumCert validates that YES votes with unique, valid signatures reach quorum (2n/3 + 1).
-func VerifyQuorumCert(qc *QuorumCert) bool {
+// Each vote must have the given height and hash; otherwise the cert is rejected.
+func VerifyQuorumCert(qc *QuorumCert, height int, hash string) bool {
 	if qc == nil || len(qc.Votes) == 0 {
 		return false
 	}
@@ -344,6 +347,10 @@ func VerifyQuorumCert(qc *QuorumCert) bool {
 		if seen[v.ValidatorAddr] {
 			continue // duplicate vote from same validator
 		}
+		// reject if vote has different height or hash
+		if v.Height != height || v.Hash != hash {
+			return false
+		}
 		if !VerifyVote(v) {
 			return false
 		}
@@ -355,13 +362,17 @@ func VerifyQuorumCert(qc *QuorumCert) bool {
 
 // ApplyBlock applies a validated block to state: balances, nonces, fee, reward.
 // Rule 4: rejects block without valid QuorumCert. Only called after quorum is reached.
+// Single mutex (ChainMu) protects entire ApplyBlock: validation to save.
 func ApplyBlock(b Block) error {
+	ChainMu.Lock()
+	defer ChainMu.Unlock()
+
 	// Rule 4: reject without valid QuorumCert
 	qc, err := DecodeQuorumCert(b.QuorumCert)
 	if err != nil {
 		return fmt.Errorf("decode quorum cert: %w", err)
 	}
-	if !VerifyQuorumCert(qc) {
+	if !VerifyQuorumCert(qc, b.Index, b.Hash) {
 		return fmt.Errorf("invalid quorum cert")
 	}
 

@@ -26,7 +26,7 @@ Hyperlux Chain menggabungkan fondasi L1 cepat dan modular berbasis **Go** dengan
 | ROADMAP.md (belum dibuat) | Checklist teknis bertahap (**Sprint 0 → v0.1 → v0.2 → v0.3**), *Exit Gate*, dan daftar *Out of Scope*. |
 | [SECURITY.md](./Security.md) | *Threat model* era AI, kebijakan *responsible disclosure*, *bug bounty* v0.1, dan prosedur respons insiden. |
 | [TOKENOMICS.md](./Tokenomics.md) | Model dual-unit (`$NATIVE` + *Compute Credits*), *metering* universal PoUW, *staking*, reputasi, & *slashing*. |
-| docs/PROTOCOL_SPEC.md (belum dibuat) | Skema Protobuf (`tx`, `identity`, `ota`, `job`), aturan `CapabilityToken` (`expires_at` wajib), & kode *error*. |
+| [docs/PROTOCOL_SPEC.md](./Protocol%20Spec.md) | Skema Protobuf (`tx`, `identity`, `ota`, `job`), aturan `CapabilityToken` (`expires_at` wajib), & kode *error*. |
 | [AGENTS.md](./Agents.md) | Pedoman kerja, batasan keamanan, dan aturan anti-*scope creep* untuk semua *AI coding agent*. |
 | [CONTRIBUTING.md](./Contributing.md) | Setup lokal (Go, `protoc`, Rust), konvensi *branch*/*commit*, dan *checklist* wajib sebelum *Pull Request*. |
 

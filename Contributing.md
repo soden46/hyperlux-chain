@@ -9,7 +9,7 @@ Terima kasih sudah ikut membangun **Hyperlux Chain**! Baik kontributor manusia m
 ## 1. Prasyarat & Setup Lokal
 
 - **Go** (sesuai versi di `go.mod`)
-- **Protocol Buffers (`protoc`)** beserta plugin Go (`protoc-gen-go`, `protoc-gen-go-grpc`) untuk perubahan skema di docs/PROTOCOL_SPEC.md (belum dibuat)
+- **Protocol Buffers (`protoc`)** beserta plugin Go (`protoc-gen-go`, `protoc-gen-go-grpc`) untuk perubahan skema di [docs/PROTOCOL_SPEC.md](./Protocol%20Spec.md)
 - **Rust (`cargo`, `rustfmt`, `clippy`)** — hanya diperlukan saat bekerja pada `edge-agent-rs/`
 
 ```sh

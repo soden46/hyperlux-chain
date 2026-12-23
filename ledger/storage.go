@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	"github.com/syndtr/goleveldb/leveldb"
+	"github.com/syndtr/goleveldb/leveldb/opt"
 )
 
 var (
@@ -104,7 +105,8 @@ func SaveVotedHeights() {
 	VotedMu.RLock()
 	defer VotedMu.RUnlock()
 	data, _ := json.Marshal(VotedAtHeight)
-	_ = db.Put([]byte("voted_heights"), data, nil)
+	wo := &opt.WriteOptions{Sync: true}
+	_ = db.Put([]byte("voted_heights"), data, wo)
 }
 
 func LoadVotedHeights() {

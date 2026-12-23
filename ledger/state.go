@@ -1,8 +1,12 @@
 package ledger
 
 import (
+	"encoding/json"
+	"fmt"
 	"sync"
 	"time"
+
+	"github.com/syndtr/goleveldb/leveldb/opt"
 )
 
 // ================= Global In-Memory State =================
@@ -67,29 +71,40 @@ var (
 	VotedMu       sync.RWMutex
 )
 
-// HasVoted returns true if validator has already voted at the given height.
-func HasVoted(height int, addr string) bool {
-	VotedMu.RLock()
-	defer VotedMu.RUnlock()
-	if m, ok := VotedAtHeight[height]; ok {
-		return m[addr]
-	}
-	return false
-}
-
-// MarkVoted records that a validator voted at the given height.
-func MarkVoted(height int, addr string) {
+// TryVote atomically records a validator's vote at the given height.
+// Returns error if already voted. On success, persists to LevelDB with Sync:true
+// before returning nil. Failed write means vote is not recorded.
+func TryVote(height int, addr string) error {
 	VotedMu.Lock()
 	defer VotedMu.Unlock()
+
 	if VotedAtHeight[height] == nil {
 		VotedAtHeight[height] = map[string]bool{}
 	}
-	VotedAtHeight[height][addr] = true
-}
+	if VotedAtHeight[height][addr] {
+		return fmt.Errorf("already voted at height %d", height)
+	}
 
-// ClearVotedHeight removes vote records for a height (used after chain advance).
-func ClearVotedHeight(height int) {
-	VotedMu.Lock()
-	defer VotedMu.Unlock()
-	delete(VotedAtHeight, height)
+	// Tentatively mark voted
+	VotedAtHeight[height][addr] = true
+
+	// Persist to LevelDB with Sync:true before returning success
+	data, err := json.Marshal(VotedAtHeight)
+	if err != nil {
+		delete(VotedAtHeight[height], addr)
+		return fmt.Errorf("marshal voted heights: %w", err)
+	}
+
+	if db == nil {
+		// DB not initialized, keep in memory only
+		return nil
+	}
+
+	wo := &opt.WriteOptions{Sync: true}
+	if err := db.Put([]byte("voted_heights"), data, wo); err != nil {
+		// Failed write: rollback in-memory vote
+		delete(VotedAtHeight[height], addr)
+		return fmt.Errorf("persist vote: %w", err)
+	}
+	return nil
 }

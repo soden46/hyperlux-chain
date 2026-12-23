@@ -154,7 +154,7 @@ func TestQuorumCert_TwoVotesRejected(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DecodeQuorumCert: %v", err)
 	}
-	if VerifyQuorumCert(qc) {
+	if VerifyQuorumCert(qc, 1, "hash-abc") {
 		t.Fatal("2 vote untuk n=3 harus ditolak (butuh 3)")
 	}
 }
@@ -171,7 +171,7 @@ func TestQuorumCert_ThreeVotesAccepted(t *testing.T) {
 	if err != nil {
 		t.Fatalf("DecodeQuorumCert: %v", err)
 	}
-	if !VerifyQuorumCert(qc) {
+	if !VerifyQuorumCert(qc, 1, "hash-abc") {
 		t.Fatal("3 vote untuk n=3 harus diterima")
 	}
 }
@@ -185,7 +185,7 @@ func TestQuorumCert_DuplicateVoteNotCounted(t *testing.T) {
 	v1Copy := makeVote(t, 1, "hash-abc", true, wallets[0]) // same validator, same vote
 	qcStr := makeQuorumCert(t, []Vote{v1, v1Copy})
 	qc, _ := DecodeQuorumCert(qcStr)
-	if VerifyQuorumCert(qc) {
+	if VerifyQuorumCert(qc, 1, "hash-abc") {
 		t.Fatal("vote ganda dari validator yang sama tidak boleh dihitung 2x")
 	}
 }
@@ -199,7 +199,7 @@ func TestQuorumCert_NoVoteNotCounted(t *testing.T) {
 		makeVote(t, 1, "hash-abc", true, wallets[2]),
 	})
 	qc, _ := DecodeQuorumCert(qcStr)
-	if VerifyQuorumCert(qc) {
+	if VerifyQuorumCert(qc, 1, "hash-abc") {
 		t.Fatal("2 YES + 1 NO untuk n=3 harus ditolak (butuh 3 YES)")
 	}
 }
@@ -220,7 +220,7 @@ func TestQuorumCert_UnregisteredValidatorRejected(t *testing.T) {
 		v,
 	})
 	qc, _ := DecodeQuorumCert(qcStr)
-	if VerifyQuorumCert(qc) {
+	if VerifyQuorumCert(qc, 1, "hash-abc") {
 		t.Fatal("QuorumCert dengan validator tidak terdaftar harus ditolak")
 	}
 }
@@ -233,7 +233,11 @@ func TestQuorumCert_DifferentBlockHashRejected(t *testing.T) {
 	setGenesis(t)
 
 	proposer := wallets[0]
-	tx := makeValidTx(t, proposer, proposer.AddressEd, testTo, 100, 0, 1)
+	recipient := wallets[1]
+	Balances[proposer.AddressEd] = 1000000
+	NonceTable[proposer.AddressEd] = 0
+
+	tx := makeValidTx(t, proposer, proposer.AddressEd, recipient.AddressEd, 100, 0, 1)
 	block := makeTestBlock(t, proposer, Blockchain[0].Hash, 1, []Transaction{tx})
 
 	// Votes for a DIFFERENT hash
@@ -256,6 +260,21 @@ func TestQuorumCert_DifferentBlockHashRejected(t *testing.T) {
 	if len(Blockchain) != 1 {
 		t.Fatal("chain tidak boleh bertambah saat ApplyBlock gagal")
 	}
+
+	// Positive control: same block with correct QuorumCert should be accepted
+	qcStrCorrect := makeQuorumCert(t, []Vote{
+		makeVote(t, 1, block.Hash, true, wallets[0]),
+		makeVote(t, 1, block.Hash, true, wallets[1]),
+		makeVote(t, 1, block.Hash, true, wallets[2]),
+	})
+	block2 := block
+	block2.QuorumCert = qcStrCorrect
+	if err := ApplyBlock(block2); err != nil {
+		t.Fatalf("positif: ApplyBlock dengan cert benar harus sukses: %v", err)
+	}
+	if len(Blockchain) != 2 {
+		t.Fatal("positif: chain harus bertambah saat cert benar")
+	}
 }
 
 // ================== TEST 5: ApplyBlock without/invalid cert ==================
@@ -266,7 +285,11 @@ func TestApplyBlock_WithoutCertRejected(t *testing.T) {
 	setGenesis(t)
 
 	proposer := wallets[0]
-	tx := makeValidTx(t, proposer, proposer.AddressEd, testTo, 100, 0, 1)
+	recipient := wallets[1]
+	Balances[proposer.AddressEd] = 1000000
+	NonceTable[proposer.AddressEd] = 0
+
+	tx := makeValidTx(t, proposer, proposer.AddressEd, recipient.AddressEd, 100, 0, 1)
 	block := makeTestBlock(t, proposer, Blockchain[0].Hash, 1, []Transaction{tx})
 	// No QuorumCert
 
@@ -281,6 +304,21 @@ func TestApplyBlock_WithoutCertRejected(t *testing.T) {
 	if len(Blockchain) != 1 {
 		t.Fatal("chain tidak boleh bertambah saat ApplyBlock gagal")
 	}
+
+	// Positive control: same block with correct QuorumCert should be accepted
+	qcStrCorrect := makeQuorumCert(t, []Vote{
+		makeVote(t, 1, block.Hash, true, wallets[0]),
+		makeVote(t, 1, block.Hash, true, wallets[1]),
+		makeVote(t, 1, block.Hash, true, wallets[2]),
+	})
+	block2 := block
+	block2.QuorumCert = qcStrCorrect
+	if err := ApplyBlock(block2); err != nil {
+		t.Fatalf("positif: ApplyBlock dengan cert benar harus sukses: %v", err)
+	}
+	if len(Blockchain) != 2 {
+		t.Fatal("positif: chain harus bertambah saat cert benar")
+	}
 }
 
 func TestApplyBlock_InvalidCertRejected(t *testing.T) {
@@ -289,7 +327,11 @@ func TestApplyBlock_InvalidCertRejected(t *testing.T) {
 	setGenesis(t)
 
 	proposer := wallets[0]
-	tx := makeValidTx(t, proposer, proposer.AddressEd, testTo, 100, 0, 1)
+	recipient := wallets[1]
+	Balances[proposer.AddressEd] = 1000000
+	NonceTable[proposer.AddressEd] = 0
+
+	tx := makeValidTx(t, proposer, proposer.AddressEd, recipient.AddressEd, 100, 0, 1)
 	block := makeTestBlock(t, proposer, Blockchain[0].Hash, 1, []Transaction{tx})
 	block.QuorumCert = "invalid-cert-string"
 
@@ -303,6 +345,21 @@ func TestApplyBlock_InvalidCertRejected(t *testing.T) {
 	}
 	if len(Blockchain) != 1 {
 		t.Fatal("chain tidak boleh bertambah saat ApplyBlock gagal")
+	}
+
+	// Positive control: same block with correct QuorumCert should be accepted
+	qcStrCorrect := makeQuorumCert(t, []Vote{
+		makeVote(t, 1, block.Hash, true, wallets[0]),
+		makeVote(t, 1, block.Hash, true, wallets[1]),
+		makeVote(t, 1, block.Hash, true, wallets[2]),
+	})
+	block2 := block
+	block2.QuorumCert = qcStrCorrect
+	if err := ApplyBlock(block2); err != nil {
+		t.Fatalf("positif: ApplyBlock dengan cert benar harus sukses: %v", err)
+	}
+	if len(Blockchain) != 2 {
+		t.Fatal("positif: chain harus bertambah saat cert benar")
 	}
 }
 
@@ -404,8 +461,20 @@ func TestVotedHeights_PersistAfterReload(t *testing.T) {
 
 	InitDB()
 
-	MarkVoted(5, wallets[0].AddressEd)
-	MarkVoted(5, wallets[1].AddressEd)
+	if err := TryVote(5, wallets[0].AddressEd); err != nil {
+		t.Fatalf("TryVote validator 0: %v", err)
+	}
+	if err := TryVote(5, wallets[1].AddressEd); err != nil {
+		t.Fatalf("TryVote validator 1: %v", err)
+	}
+
+	// TryVote again on same validator should fail (already voted)
+	if err := TryVote(5, wallets[0].AddressEd); err == nil {
+		t.Fatal("TryVote on already voted validator should fail")
+	}
+
+	// SaveVotedHeights is called by TryVote internally via Sync write,
+	// but call explicitly to match test flow
 	SaveVotedHeights()
 
 	// Simulate DB close and reopen
@@ -420,11 +489,12 @@ func TestVotedHeights_PersistAfterReload(t *testing.T) {
 	InitDB()
 	LoadVotedHeights()
 
-	if !HasVoted(5, wallets[0].AddressEd) {
-		t.Fatal("vote height 5 untuk validator 0 harus tetap ada setelah reload")
+	// TryVote on already voted validators should fail (loaded from disk)
+	if err := TryVote(5, wallets[0].AddressEd); err == nil {
+		t.Fatal("validator 0 should be marked as voted after reload")
 	}
-	if !HasVoted(5, wallets[1].AddressEd) {
-		t.Fatal("vote height 5 untuk validator 1 harus tetap ada setelah reload")
+	if err := TryVote(5, wallets[1].AddressEd); err == nil {
+		t.Fatal("validator 1 should be marked as voted after reload")
 	}
 }
 
@@ -481,6 +551,160 @@ func TestChain_PersistAfterReload(t *testing.T) {
 	}
 	if Balances[proposer.AddressEd] != balProposerBefore {
 		t.Fatalf("saldo proposer setelah reload salah: got %d want %d", Balances[proposer.AddressEd], balProposerBefore)
+	}
+}
+
+// ================== TEST 9: Cert with different hash/height, balance filled ==================
+
+func TestApplyBlock_CertDifferentHashRejected(t *testing.T) {
+	resetConsensusTestGlobals()
+	cleanupDB()
+	defer cleanupDB()
+
+	wallets := setupTestValidators(t, 3)
+	setGenesis(t)
+
+	proposer := wallets[0]
+	recipient := wallets[1]
+	Balances[proposer.AddressEd] = 1000000
+	NonceTable[proposer.AddressEd] = 0
+
+	tx := makeValidTx(t, proposer, proposer.AddressEd, recipient.AddressEd, 100, 10, 1)
+	block := makeTestBlock(t, proposer, Blockchain[0].Hash, 1, []Transaction{tx})
+
+	// Cert votes for a DIFFERENT hash
+	otherHash := "different-hash-12345"
+	qcStr := makeQuorumCert(t, []Vote{
+		makeVote(t, 1, otherHash, true, wallets[0]),
+		makeVote(t, 1, otherHash, true, wallets[1]),
+		makeVote(t, 1, otherHash, true, wallets[2]),
+	})
+	block.QuorumCert = qcStr
+
+	balBefore := Balances[proposer.AddressEd]
+	err := ApplyBlock(block)
+	if err == nil {
+		t.Fatal("ApplyBlock dengan cert untuk hash lain harus ditolak")
+	}
+	if Balances[proposer.AddressEd] != balBefore {
+		t.Fatal("saldo tidak boleh berubah saat ApplyBlock gagal")
+	}
+	if len(Blockchain) != 1 {
+		t.Fatal("chain tidak boleh bertambah saat ApplyBlock gagal")
+	}
+
+	// Positive control: same block with correct cert
+	qcStrCorrect := makeQuorumCert(t, []Vote{
+		makeVote(t, 1, block.Hash, true, wallets[0]),
+		makeVote(t, 1, block.Hash, true, wallets[1]),
+		makeVote(t, 1, block.Hash, true, wallets[2]),
+	})
+	block2 := block
+	block2.QuorumCert = qcStrCorrect
+	if err := ApplyBlock(block2); err != nil {
+		t.Fatalf("positif: ApplyBlock dengan cert benar harus sukses: %v", err)
+	}
+}
+
+func TestApplyBlock_CertDifferentHeightRejected(t *testing.T) {
+	resetConsensusTestGlobals()
+	cleanupDB()
+	defer cleanupDB()
+
+	wallets := setupTestValidators(t, 3)
+	setGenesis(t)
+
+	proposer := wallets[0]
+	recipient := wallets[1]
+	Balances[proposer.AddressEd] = 1000000
+	NonceTable[proposer.AddressEd] = 0
+
+	tx := makeValidTx(t, proposer, proposer.AddressEd, recipient.AddressEd, 100, 10, 1)
+	block := makeTestBlock(t, proposer, Blockchain[0].Hash, 1, []Transaction{tx})
+
+	// Cert votes for a DIFFERENT height (99)
+	qcStr := makeQuorumCert(t, []Vote{
+		makeVote(t, 99, block.Hash, true, wallets[0]),
+		makeVote(t, 99, block.Hash, true, wallets[1]),
+		makeVote(t, 99, block.Hash, true, wallets[2]),
+	})
+	block.QuorumCert = qcStr
+
+	balBefore := Balances[proposer.AddressEd]
+	err := ApplyBlock(block)
+	if err == nil {
+		t.Fatal("ApplyBlock dengan cert untuk height lain harus ditolak")
+	}
+	if Balances[proposer.AddressEd] != balBefore {
+		t.Fatal("saldo tidak boleh berubah saat ApplyBlock gagal")
+	}
+	if len(Blockchain) != 1 {
+		t.Fatal("chain tidak boleh bertambah saat ApplyBlock gagal")
+	}
+
+	// Positive control: same block with correct cert
+	qcStrCorrect := makeQuorumCert(t, []Vote{
+		makeVote(t, 1, block.Hash, true, wallets[0]),
+		makeVote(t, 1, block.Hash, true, wallets[1]),
+		makeVote(t, 1, block.Hash, true, wallets[2]),
+	})
+	block2 := block
+	block2.QuorumCert = qcStrCorrect
+	if err := ApplyBlock(block2); err != nil {
+		t.Fatalf("positif: ApplyBlock dengan cert benar harus sukses: %v", err)
+	}
+}
+
+// ================== TEST 10: Concurrent ApplyBlock (single mutex) ==================
+
+func TestApplyBlock_ConcurrentSameBlock(t *testing.T) {
+	resetConsensusTestGlobals()
+	cleanupDB()
+	defer cleanupDB()
+
+	wallets := setupTestValidators(t, 3)
+	setGenesis(t)
+
+	proposer := wallets[0]
+	recipient := wallets[1]
+	Balances[proposer.AddressEd] = 1000000
+	NonceTable[proposer.AddressEd] = 0
+
+	tx := makeValidTx(t, proposer, proposer.AddressEd, recipient.AddressEd, 100, 10, 1)
+	block := makeTestBlock(t, proposer, Blockchain[0].Hash, 1, []Transaction{tx})
+
+	qcStr := makeQuorumCert(t, []Vote{
+		makeVote(t, 1, block.Hash, true, wallets[0]),
+		makeVote(t, 1, block.Hash, true, wallets[1]),
+		makeVote(t, 1, block.Hash, true, wallets[2]),
+	})
+	block.QuorumCert = qcStr
+
+	// Launch 2 goroutines applying the SAME block concurrently
+	type result struct {
+		err error
+	}
+	ch := make(chan result, 2)
+	go func() {
+		ch <- result{err: ApplyBlock(block)}
+	}()
+	go func() {
+		ch <- result{err: ApplyBlock(block)}
+	}()
+
+	var successCount int
+	for i := 0; i < 2; i++ {
+		r := <-ch
+		if r.err == nil {
+			successCount++
+		}
+	}
+
+	if successCount != 1 {
+		t.Fatalf("harusnya hanya 1 goroutine yang berhasil apply blok sama, got %d", successCount)
+	}
+	if len(Blockchain) != 2 {
+		t.Fatalf("chain harus hanya bertambah 1 blok, got %d", len(Blockchain))
 	}
 }
 
