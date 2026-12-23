@@ -3,13 +3,15 @@ package ledger
 import "fmt"
 
 // InitLedger: init storage + load state + buat genesis jika kosong
-func InitLedger() {
+func InitLedger() error {
 	InitDB()
 	LoadBalances()
 	LoadBlockchain()
 	LoadMempool()
 	LoadNonceTable()
-	LoadValidators() // didefinisikan di validator.go
+	if err := LoadValidators(); err != nil {
+		return err
+	}
 
 	if len(Blockchain) == 0 {
 		Blockchain = append(Blockchain, GenesisBlock())
@@ -18,6 +20,7 @@ func InitLedger() {
 	} else {
 		fmt.Println("✅ Storage engine initialized")
 	}
+	return nil
 }
 
 // Utilities
@@ -38,12 +41,12 @@ func Airdrop(addr string, amount int) {
 
 // Load/Save everything
 
-func LoadAllData() {
+func LoadAllData() error {
 	LoadBalances()
 	LoadBlockchain()
 	LoadMempool()
 	LoadNonceTable()
-	LoadValidators()
+	return LoadValidators()
 }
 
 func SaveAllData() {

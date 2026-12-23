@@ -68,34 +68,38 @@ func AutoLoadValidatorWallets() {
 
 // ================== Load/Save Validators ==================
 
-func LoadValidators() {
+func LoadValidators() error {
 	data, err := os.ReadFile(validatorsDBFile)
 	if err != nil {
-		return
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
 	}
 	var list []ValidatorDef
 	if err := json.Unmarshal(data, &list); err != nil {
-		fmt.Println("⚠️ LoadValidators warn:", err)
-		return
+		Validators = nil
+		return err
 	}
 
-	valid := make([]ValidatorDef, 0, len(list))
 	for _, v := range list {
 		pubBytes, err := hex.DecodeString(v.PubKey)
 		if err != nil {
-			fmt.Printf("⚠️ LoadValidators GAGAL: %s pubkey hex invalid\n", v.Address)
 			Validators = nil
-			return
+			return fmt.Errorf("invalid pubkey hex for %s: %w", v.Address, err)
+		}
+		if len(pubBytes) != ed25519.PublicKeySize {
+			Validators = nil
+			return fmt.Errorf("invalid pubkey length for %s: got %d, want %d", v.Address, len(pubBytes), ed25519.PublicKeySize)
 		}
 		computed := wallet.AddressFromPubEd(ed25519.PublicKey(pubBytes))
 		if v.Address != computed {
-			fmt.Printf("⚠️ LoadValidators GAGAL: %s address tidak cocok dengan public key (harus %s)\n", v.Address, computed)
 			Validators = nil
-			return
+			return fmt.Errorf("address mismatch for %s: got %s, want %s", v.Address, v.Address, computed)
 		}
-		valid = append(valid, v)
 	}
-	Validators = valid
+	Validators = list
+	return nil
 }
 
 func SaveValidators() {

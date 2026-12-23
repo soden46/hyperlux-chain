@@ -197,7 +197,7 @@ func TestInitLedger_UsesGenesisBlock(t *testing.T) {
 		os.RemoveAll("hyperlux_db")
 	})
 
-	InitLedger()
+	_ = InitLedger()
 
 	if len(Blockchain) != 1 {
 		t.Fatalf("blockchain harus berisi 1 genesis block, isi=%d", len(Blockchain))
@@ -231,10 +231,10 @@ func TestInitLedger_Idempotent(t *testing.T) {
 		os.RemoveAll("hyperlux_db")
 	})
 
-	InitLedger()
+	_ = InitLedger()
 	firstLen := len(Blockchain)
 
-	InitLedger()
+	_ = InitLedger()
 	if len(Blockchain) != firstLen {
 		t.Fatalf("InitLedger dipanggil dua kali tidak boleh menambah genesis, awal=%d akhir=%d", firstLen, len(Blockchain))
 	}

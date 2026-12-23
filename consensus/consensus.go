@@ -27,7 +27,10 @@ var (
 func InitConsensus() {
 	fmt.Println("⚡ Consensus engine initialized")
 
-	ledger.LoadValidators()
+	if err := ledger.LoadValidators(); err != nil {
+		fmt.Println("❌ LoadValidators error:", err)
+		return
+	}
 	if len(ledger.Validators) == 0 {
 		fmt.Println("⚠️ Tidak ada validator terdaftar (validators.json wajib ada)")
 	} else {

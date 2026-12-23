@@ -94,6 +94,21 @@ func LoadWallet(filename string) (*Wallet, error) {
 	privSec := secp256k1.PrivKeyFromBytes(privSecBytes)
 	pubSec, _ := hex.DecodeString(m["pub_sec"])
 
+	// Validasi panjang priv_ed
+	if len(privEd) != ed25519.PrivateKeySize {
+		return nil, fmt.Errorf("priv_ed length invalid: got %d, want %d", len(privEd), ed25519.PrivateKeySize)
+	}
+	// pub_ed harus sama dengan public key yang diturunkan dari priv_ed
+	derivedPub := privEd[32:]
+	if len(pubEd) != ed25519.PublicKeySize {
+		return nil, fmt.Errorf("pub_ed length invalid: got %d, want %d", len(pubEd), ed25519.PublicKeySize)
+	}
+	for i := 0; i < ed25519.PublicKeySize; i++ {
+		if pubEd[i] != derivedPub[i] {
+			return nil, fmt.Errorf("pub_ed tidak cocok dengan private key")
+		}
+	}
+
 	// Hitung address dari public key dan verifikasi kecocokan dengan yang disimpan.
 	computedEd := AddressFromPubEd(ed25519.PublicKey(pubEd))
 	if m["address_ed"] != "" && m["address_ed"] != computedEd {

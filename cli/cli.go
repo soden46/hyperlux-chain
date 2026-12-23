@@ -27,8 +27,10 @@ func RunCLI() {
 		return
 	}
 
-	// Muat semua data ke memori sekali di awal
-	ledger.LoadAllData()
+	if err := ledger.LoadAllData(); err != nil {
+		fmt.Println("❌ LoadAllData error:", err)
+		return
+	}
 
 	cmd := os.Args[1]
 
@@ -116,13 +118,18 @@ func printUsage() {
 
 // Pastikan validator & wallet validator tersedia di memori (tanpa start consensus producer)
 func ensureValidatorsReady() {
-	ledger.LoadValidators()
+	if err := ledger.LoadValidators(); err != nil {
+		fmt.Println("❌ LoadValidators error:", err)
+		return
+	}
 	ledger.AutoLoadValidatorWallets()
 }
 
-// ================= HANDLERS UNTUK SETIAP PERINTAH =================
 func handleInit() {
-	ledger.InitLedger()
+	if err := ledger.InitLedger(); err != nil {
+		fmt.Println("❌ InitLedger error:", err)
+		return
+	}
 }
 
 func handleStart() {

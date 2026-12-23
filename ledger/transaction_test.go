@@ -350,21 +350,24 @@ func TestPruneMempool_RemovesInvalidSignature(t *testing.T) {
 
 // ===================== TAHAP 2: LoadValidators address mismatch =====================
 
-func TestLoadValidators_AddressMismatchRejected(t *testing.T) {
+func TestLoadValidators_CorruptJSONErrorAndUnchanged(t *testing.T) {
 	resetLedgerState()
 	dir := t.TempDir()
 	t.Chdir(dir)
 
-	w := wallet.GenerateWallet()
-	oldAddr := "hlcEd" + w.AddressEd[5:13]
-	data := fmt.Sprintf(`[{"address":"%s","pubkey":"%s","power":1}]`, oldAddr, hex.EncodeToString(w.PubEd))
-	if err := os.WriteFile(validatorsDBFile, []byte(data), 0644); err != nil {
+	corrupt := []byte("{not valid json")
+	if err := os.WriteFile(validatorsDBFile, corrupt, 0644); err != nil {
 		t.Fatal(err)
 	}
+	before, _ := os.ReadFile(validatorsDBFile)
 
-	LoadValidators()
-	if len(Validators) != 0 {
-		t.Fatalf("validator dengan address tidak cocok harus ditolak, got %d", len(Validators))
+	err := LoadValidators()
+	if err == nil {
+		t.Fatal("expected error for corrupt validators.json")
+	}
+	after, _ := os.ReadFile(validatorsDBFile)
+	if string(before) != string(after) {
+		t.Fatal("validators.json must not be modified on error")
 	}
 }
 
@@ -430,3 +433,25 @@ func TestMempoolConcurrentNonceTableWriter(t *testing.T) {
 	<-done
 }
 // ===================== TAHAP 2: LoadValidators address mismatch =====================
+// ===================== TAHAP 2: LoadValidators address mismatch =====================
+
+func TestLoadValidators_AddressMismatchRejected(t *testing.T) {
+	resetLedgerState()
+	dir := t.TempDir()
+	t.Chdir(dir)
+
+	w := wallet.GenerateWallet()
+	oldAddr := "hlcEd" + w.AddressEd[5:13]
+	data := fmt.Sprintf(`[{"address":"%s","pubkey":"%s","power":1}]`, oldAddr, hex.EncodeToString(w.PubEd))
+	if err := os.WriteFile(validatorsDBFile, []byte(data), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	err := LoadValidators()
+	if err == nil {
+		t.Fatal("expected error for address mismatch")
+	}
+	if len(Validators) != 0 {
+		t.Fatalf("validator dengan address tidak cocok harus ditolak, got %d", len(Validators))
+	}
+}
