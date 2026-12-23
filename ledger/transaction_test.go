@@ -326,3 +326,65 @@ func TestPruneMempool_DoesNotChangeBalancesNonceTable(t *testing.T) {
 		t.Fatal("PruneMempool tidak boleh mengubah NonceTable")
 	}
 }
+
+// ===================== PruneMempool: one tx per From+Nonce =====================
+
+func TestPruneMempool_OneTxPerFromNonce(t *testing.T) {
+	resetLedgerState()
+	w := wallet.GenerateWallet()
+	Balances[w.AddressEd] = 1000000
+	NonceTable[w.AddressEd] = 0
+
+	// Dua tx BEDA (berbeda To/amount, sehingga hash berbeda) dengan From+Nonce sama.
+	tx1 := NewTransaction(w, testTo, 100)
+	tx2 := buildTx(t, w, w.AddressEd, "hlcEd0000000000000000000000000000000001", 200, tx1.Fee, tx1.Nonce)
+
+	MempoolMu.Lock()
+	Mempool = append(Mempool, tx1, tx2)
+	MempoolMu.Unlock()
+
+	PruneMempool()
+
+	if len(Mempool) != 1 {
+		t.Fatalf("setelah prune, maksimal satu tx per From+Nonce, isi=%d", len(Mempool))
+	}
+}
+
+// ===================== Concurrency: NonceTable writer vs mempool =====================
+
+func TestMempoolConcurrentNonceTableWriter(t *testing.T) {
+	resetLedgerState()
+	w := wallet.GenerateWallet()
+	Balances[w.AddressEd] = 1000000
+	NonceTable[w.AddressEd] = 0
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		// Beberapa iterasi: tulis NonceTable (dengan lock) lalu jalankan
+		// ValidateAndAddToMempool dan PruneMempool secara bersamaan.
+		for i := 0; i < 50; i++ {
+			NonceTableMu.Lock()
+			NonceTable[w.AddressEd] = i
+			NonceTableMu.Unlock()
+
+			tx := buildTx(t, w, w.AddressEd, testTo, 100, 0, i+1)
+			_ = ValidateAndAddToMempool(tx)
+
+			PruneMempool()
+		}
+	}()
+
+	// Baca sisi lain saat goroutine di atas berjalan.
+	for i := 0; i < 100; i++ {
+		NonceTableMu.RLock()
+		_ = NonceTable[w.AddressEd]
+		NonceTableMu.RUnlock()
+
+		MempoolMu.RLock()
+		_ = len(Mempool)
+		MempoolMu.RUnlock()
+	}
+
+	<-done
+}

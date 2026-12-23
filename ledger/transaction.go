@@ -66,12 +66,7 @@ func ValidateAndAddToMempool(tx Transaction) error {
 		}
 	}
 
-	// Cek nonce berurutan terhadap NonceTable.
-	expected := NonceTable[tx.From] + 1
-	if tx.Nonce != expected {
-		return fmt.Errorf("❌ invalid nonce (expected %d, got %d)", expected, tx.Nonce)
-	}
-
+	// Cek saldo (BalanceMu sebelum NonceTableMu, sama urutan dengan ApplyBlock).
 	BalanceMu.RLock()
 	balance := Balances[tx.From]
 	BalanceMu.RUnlock()
@@ -79,6 +74,16 @@ func ValidateAndAddToMempool(tx Transaction) error {
 	if balance < tx.Amount+tx.Fee {
 		return fmt.Errorf("❌ insufficient balance")
 	}
+
+	// Cek nonce berurutan terhadap NonceTable.
+	NonceTableMu.RLock()
+	expected := NonceTable[tx.From] + 1
+	NonceTableMu.RUnlock()
+
+	if tx.Nonce != expected {
+		return fmt.Errorf("❌ invalid nonce (expected %d, got %d)", expected, tx.Nonce)
+	}
+
 	if !VerifyTransaction(tx) {
 		return fmt.Errorf("❌ invalid signature")
 	}
@@ -89,6 +94,8 @@ func ValidateAndAddToMempool(tx Transaction) error {
 
 // PruneMempool membuang tx duplikat, nonce basi/loncat, saldo kurang,
 // atau signature salah dari mempool. Tidak mengubah Balances/NonceTable.
+// Maksimal satu tx per From+Nonce tetap bertahan; penandaan "sudah ada"
+// hanya dilakukan setelah tx lolos semua validasi.
 func PruneMempool() {
 	MempoolMu.Lock()
 	defer MempoolMu.Unlock()
@@ -97,25 +104,26 @@ func PruneMempool() {
 		return
 	}
 
-	seen := make(map[string]struct{}, len(Mempool))
+	seenHash := make(map[string]struct{}, len(Mempool))
+	seenNonce := make(map[string]struct{}, len(Mempool)) // key: "from|nonce"
 	filtered := Mempool[:0]
 
 	for _, tx := range Mempool {
 		h := HashTransaction(tx)
 
-		// Duplikat
-		if _, ok := seen[h]; ok {
+		// Duplikat berdasarkan hash transaksi
+		if _, ok := seenHash[h]; ok {
 			continue
 		}
-		seen[h] = struct{}{}
+		seenHash[h] = struct{}{}
 
-		// Nonce basi/loncat terhadap NonceTable
-		expected := NonceTable[tx.From] + 1
-		if tx.Nonce != expected {
+		// Maksimal satu tx per From+Nonce (cek sebelum validasi lebih lanjut)
+		nonceKey := tx.From + "|" + fmt.Sprintf("%d", tx.Nonce)
+		if _, ok := seenNonce[nonceKey]; ok {
 			continue
 		}
 
-		// Saldo kurang
+		// Saldo kurang (BalanceMu sebelum NonceTableMu, sama urutan dengan ApplyBlock)
 		BalanceMu.RLock()
 		balance := Balances[tx.From]
 		BalanceMu.RUnlock()
@@ -123,10 +131,21 @@ func PruneMempool() {
 			continue
 		}
 
+		// Nonce basi/loncat terhadap NonceTable
+		NonceTableMu.RLock()
+		expected := NonceTable[tx.From] + 1
+		NonceTableMu.RUnlock()
+		if tx.Nonce != expected {
+			continue
+		}
+
 		// Signature salah
 		if !VerifyTransaction(tx) {
 			continue
 		}
+
+		// Tandai "sudah ada" hanya setelah tx lolos semua validasi
+		seenNonce[nonceKey] = struct{}{}
 
 		filtered = append(filtered, tx)
 	}

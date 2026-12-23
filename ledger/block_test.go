@@ -2,6 +2,7 @@ package ledger
 
 import (
 	"encoding/hex"
+	"os"
 	"testing"
 
 	"github.com/soden46/hyperlux-chain/wallet"
@@ -183,8 +184,18 @@ func TestValidateBlock_InsufficientBalanceRejected(t *testing.T) {
 // ===================== InitLedger uses GenesisBlock =====================
 
 func TestInitLedger_UsesGenesisBlock(t *testing.T) {
+	t.Chdir(t.TempDir()) // isolasi DB dari repo
 	resetBlockState()
+	VotedAtHeight = map[int]map[string]bool{}
 	Blockchain = []Block{} // kosongkan untuk memicu pembuatan genesis
+
+	t.Cleanup(func() {
+		dbMu.Lock()
+		_ = db.Close()
+		db = nil
+		dbMu.Unlock()
+		os.RemoveAll("hyperlux_db")
+	})
 
 	InitLedger()
 
@@ -207,8 +218,18 @@ func TestInitLedger_UsesGenesisBlock(t *testing.T) {
 // TestInitLedger_Idempotent memastikan memanggil InitLedberg dua kali
 // tidak menambah genesis ganda.
 func TestInitLedger_Idempotent(t *testing.T) {
+	t.Chdir(t.TempDir()) // isolasi DB dari repo
 	resetBlockState()
+	VotedAtHeight = map[int]map[string]bool{}
 	Blockchain = []Block{}
+
+	t.Cleanup(func() {
+		dbMu.Lock()
+		_ = db.Close()
+		db = nil
+		dbMu.Unlock()
+		os.RemoveAll("hyperlux_db")
+	})
 
 	InitLedger()
 	firstLen := len(Blockchain)
