@@ -27,10 +27,19 @@ func StartGossip() {
 			if err := json.Unmarshal(msg.Data, &blk); err != nil {
 				continue
 			}
-			// TODO: verifikasi blok (validator sig, root, dll)
-			ledger.Blockchain = append(ledger.Blockchain, blk)
-			ledger.SaveBlockchain()
-			fmt.Printf("📥 Received block %d from peer (hash=%.12s...)\n", blk.Index, blk.Hash)
+			// Blok dari peer tidak boleh di-append langsung (langkah 4).
+			// Teruskan ke HandleProposal hanya jika node punya wallet;
+			// jika belum ada (langkah 6), abaikan dengan log.
+			w := nodeWallet()
+			if w == nil {
+				fmt.Printf("📥 Block %d from peer ignored (no local wallet)\n", blk.Index)
+				continue
+			}
+			if _, err := HandleProposal(blk, w); err != nil {
+				fmt.Printf("📥 Block %d from peer rejected: %v\n", blk.Index, err)
+				continue
+			}
+			fmt.Printf("📥 Received block %d from peer (hash=%.12s...) queued for voting\n", blk.Index, blk.Hash)
 		}
 	}()
 
@@ -85,56 +94,85 @@ func expectedProposer(height int) string {
 	return vs[height%len(vs)].Address
 }
 
+// isValidatorAddr reports whether addr is a registered validator.
+func isValidatorAddr(addr string) bool {
+	for _, v := range ledger.Validators {
+		if v.Address == addr {
+			return true
+		}
+	}
+	return false
+}
+
+// nodeWallet returns a local validator wallet if the node has one, else nil.
+func nodeWallet() *wallet.Wallet {
+	for _, w := range ledger.ValidatorWallets {
+		return w
+	}
+	return nil
+}
+
 // HandleProposal processes a block proposal from a peer.
-// It validates proposer (round-robin), validates block under ChainMu,
-// records a vote via TryVote, and signs the vote. It does NOT apply the block.
-func HandleProposal(block ledger.Block, w *wallet.Wallet) error {
+// It validates that the sender wallet is registered, validates proposer
+// (round-robin), validates block under ChainMu, records a vote via TryVote,
+// and signs the vote. It does NOT apply the block.
+// Returns the vote and error.
+func HandleProposal(block ledger.Block, w *wallet.Wallet) (ledger.Vote, error) {
+	if w == nil {
+		return ledger.Vote{}, fmt.Errorf("nil wallet")
+	}
+	if !isValidatorAddr(w.AddressEd) {
+		return ledger.Vote{}, fmt.Errorf("wallet %s not in validator registry", w.AddressEd)
+	}
+
 	exp := expectedProposer(block.Index)
 	if exp == "" {
-		return fmt.Errorf("no validators registered")
+		return ledger.Vote{}, fmt.Errorf("no validators registered")
 	}
 	if block.Proposer != exp {
-		return fmt.Errorf("proposer mismatch: got %s want %s", block.Proposer, exp)
+		return ledger.Vote{}, fmt.Errorf("proposer mismatch: got %s want %s", block.Proposer, exp)
 	}
 
 	ledger.ChainMu.Lock()
 	valid := ledger.ValidateBlock(block)
 	ledger.ChainMu.Unlock()
 	if !valid {
-		return fmt.Errorf("invalid block")
+		return ledger.Vote{}, fmt.Errorf("invalid block")
 	}
 
-	if err := ledger.TryVote(block.Index, block.Proposer); err != nil {
-		return fmt.Errorf("try vote: %w", err)
+	if err := ledger.TryVote(block.Index, w.AddressEd); err != nil {
+		return ledger.Vote{}, fmt.Errorf("try vote: %w", err)
 	}
 
 	sig, err := ledger.SignVote(w, block.Index, block.Hash, true)
 	if err != nil {
-		return fmt.Errorf("sign vote: %w", err)
+		return ledger.Vote{}, fmt.Errorf("sign vote: %w", err)
 	}
 	vote := ledger.Vote{
 		Height:        block.Index,
 		Hash:          block.Hash,
 		Yes:           true,
-		ValidatorAddr: block.Proposer,
+		ValidatorAddr: w.AddressEd,
 		Signature:     sig,
 	}
 
 	proposalMu.Lock()
-	defer proposalMu.Unlock()
 	proposals[block.Index] = proposalRecord{block: block, hash: block.Hash, height: block.Index}
 	if votesRecv[block.Index] == nil {
 		votesRecv[block.Index] = map[string]ledger.Vote{}
 	}
-	votesRecv[block.Index][block.Proposer] = vote
+	votesRecv[block.Index][w.AddressEd] = vote
+	proposalMu.Unlock()
 
-	return nil
+	return vote, nil
 }
 
 // HandleVote processes an incoming vote from a peer.
 // It verifies signature, height/hash match against stored proposal,
 // one vote per validator. When quorum reached, builds QuorumCert and
-// applies the block exactly once.
+// applies the block exactly once. appliedHeights and proposal/vote cleanup
+// happen ONLY after ApplyBlock succeeds, so a failed apply leaves the
+// height open for reprocessing.
 func HandleVote(vote ledger.Vote) error {
 	proposalMu.Lock()
 	rec, ok := proposals[vote.Height]
@@ -142,6 +180,12 @@ func HandleVote(vote ledger.Vote) error {
 		proposalMu.Unlock()
 		return fmt.Errorf("no proposal for height %d", vote.Height)
 	}
+
+	if !isValidatorAddr(vote.ValidatorAddr) {
+		proposalMu.Unlock()
+		return fmt.Errorf("validator %s not in registry", vote.ValidatorAddr)
+	}
+
 	if votesRecv[vote.Height] == nil {
 		votesRecv[vote.Height] = map[string]ledger.Vote{}
 	}
@@ -171,12 +215,13 @@ func HandleVote(vote ledger.Vote) error {
 
 	n := len(ledger.Validators)
 	threshold := 2*n/3 + 1
-	quorumReached := yesCount >= threshold
 
 	var shouldApply bool
 	var votesToApply []ledger.Vote
 	var blockToApply ledger.Block
-	if quorumReached && !appliedHeights[vote.Height] {
+	if yesCount >= threshold && !appliedHeights[vote.Height] {
+		// Tandai applied untuk mencegah apply ganda concurrent, sebelum
+		// melepaskan kunci.
 		appliedHeights[vote.Height] = true
 		shouldApply = true
 		for _, v := range votesRecv[vote.Height] {
@@ -185,8 +230,6 @@ func HandleVote(vote ledger.Vote) error {
 			}
 		}
 		blockToApply = rec.block
-		delete(proposals, vote.Height)
-		delete(votesRecv, vote.Height)
 	}
 	proposalMu.Unlock()
 
@@ -195,8 +238,18 @@ func HandleVote(vote ledger.Vote) error {
 		qcStr := ledger.EncodeQuorumCert(&qc)
 		blockToApply.QuorumCert = qcStr
 		if err := ledger.ApplyBlock(blockToApply); err != nil {
+			// ApplyBlock gagal: buka kembali appliedHeights agar height
+			// masih dapat diproses ulang. Proposal dan vote tetap tersimpan.
+			proposalMu.Lock()
+			appliedHeights[vote.Height] = false
+			proposalMu.Unlock()
 			return fmt.Errorf("apply block: %w", err)
 		}
+		// Hapus proposal/vote HANYA setelah ApplyBlock sukses.
+		proposalMu.Lock()
+		delete(proposals, vote.Height)
+		delete(votesRecv, vote.Height)
+		proposalMu.Unlock()
 		fmt.Printf("✅ Block %d applied via quorum cert (%d/%d YES)\n", blockToApply.Index, yesCount, n)
 	}
 	return nil
