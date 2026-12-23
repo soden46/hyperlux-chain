@@ -11,8 +11,8 @@ import (
 	"github.com/soden46/hyperlux-chain/wallet"
 )
 
-// maxGossipMsgSize adalah batas ukuran pesan gossip (64 KB).
-const maxGossipMsgSize = 64 * 1024
+// maxGossipMsgSize adalah batas ukuran pesan gossip (4 MB).
+const maxGossipMsgSize = 4 * 1024 * 1024
 
 // receivedMsg adalah hasil decoding pesan dari pubsub subscription.
 type receivedMsg struct {
@@ -63,7 +63,7 @@ func StartGossip() {
 				fmt.Printf("⚠️ Gossip block too large: %d bytes (max %d)\n", len(rm.Data), maxGossipMsgSize)
 				continue
 			}
-			if rm.From == GetNodeID() {
+			if rm.From == GetGossipNodeID() {
 				continue
 			}
 			var blk ledger.Block
@@ -101,7 +101,7 @@ func StartGossip() {
 				fmt.Printf("⚠️ Gossip proposal too large: %d bytes (max %d)\n", len(rm.Data), maxGossipMsgSize)
 				continue
 			}
-			if rm.From == GetNodeID() {
+			if rm.From == GetGossipNodeID() {
 				continue
 			}
 			var env gossipEnvelope
@@ -150,7 +150,7 @@ func StartGossip() {
 				fmt.Printf("⚠️ Gossip vote too large: %d bytes (max %d)\n", len(rm.Data), maxGossipMsgSize)
 				continue
 			}
-			if rm.From == GetNodeID() {
+			if rm.From == GetGossipNodeID() {
 				continue
 			}
 			var env gossipEnvelope
@@ -190,7 +190,7 @@ func StartGossip() {
 				fmt.Printf("⚠️ Gossip tx too large: %d bytes (max %d)\n", len(rm.Data), maxGossipMsgSize)
 				continue
 			}
-			if rm.From == GetNodeID() {
+			if rm.From == GetGossipNodeID() {
 				continue
 			}
 			var env gossipEnvelope
@@ -253,8 +253,8 @@ var (
 	appliedHeights = map[int]bool{}
 )
 
-// sortedValidators returns validators sorted by address for round-robin.
-func sortedValidators() []ledger.ValidatorDef {
+// SortedValidators returns validators sorted by address for round-robin.
+func SortedValidators() []ledger.ValidatorDef {
 	vs := make([]ledger.ValidatorDef, len(ledger.Validators))
 	copy(vs, ledger.Validators)
 	sort.Slice(vs, func(i, j int) bool {
@@ -263,9 +263,9 @@ func sortedValidators() []ledger.ValidatorDef {
 	return vs
 }
 
-// expectedProposer returns the round-robin proposer for the given height.
-func expectedProposer(height int) string {
-	vs := sortedValidators()
+// ExpectedProposer returns the round-robin proposer for the given height.
+func ExpectedProposer(height int) string {
+	vs := SortedValidators()
 	if len(vs) == 0 {
 		return ""
 	}
@@ -280,6 +280,27 @@ func isValidatorAddr(addr string) bool {
 		}
 	}
 	return false
+}
+
+// Test-only reset helpers for cross-package test setup.
+func ProposalMuResetForTest() {
+	proposalMu.Lock()
+	proposals = map[int]proposalRecord{}
+	votesRecv = map[int]map[string]ledger.Vote{}
+	appliedHeights = map[int]bool{}
+	proposalMu.Unlock()
+}
+
+func VotesRecvResetForTest() {
+	proposalMu.Lock()
+	votesRecv = map[int]map[string]ledger.Vote{}
+	proposalMu.Unlock()
+}
+
+func AppliedHeightsResetForTest() {
+	proposalMu.Lock()
+	appliedHeights = map[int]bool{}
+	proposalMu.Unlock()
 }
 
 // nodeWallet returns a local validator wallet if the node has one, else nil.
@@ -303,7 +324,7 @@ func HandleProposal(block ledger.Block, w *wallet.Wallet) (ledger.Vote, error) {
 		return ledger.Vote{}, fmt.Errorf("wallet %s not in validator registry", w.AddressEd)
 	}
 
-	exp := expectedProposer(block.Index)
+	exp := ExpectedProposer(block.Index)
 	if exp == "" {
 		return ledger.Vote{}, fmt.Errorf("no validators registered")
 	}
@@ -423,6 +444,7 @@ func HandleVote(vote ledger.Vote) error {
 		delete(proposals, vote.Height)
 		delete(votesRecv, vote.Height)
 		proposalMu.Unlock()
+		ledger.RemoveCommittedFromMempool(blockToApply.Transactions)
 		fmt.Printf("✅ Block %d applied via quorum cert (%d/%d YES)\n", blockToApply.Index, yesCount, n)
 	}
 	return nil

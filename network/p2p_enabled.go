@@ -61,7 +61,7 @@ func StartP2P(bootstrap []string) error {
 		_ = connectMultiaddr(h, bs)
 	}
 
-	ps, err := pubsub.NewGossipSub(context.Background(), h)
+	ps, err := pubsub.NewGossipSub(context.Background(), h, pubsub.WithMaxMessageSize(4*1024*1024))
 	if err != nil {
 		return err
 	}
@@ -200,4 +200,12 @@ func (a *subAdapter) Next(ctx context.Context) (interface{}, error) {
 func getSubs() (*subAdapter, *subAdapter, *subAdapter, *subAdapter, *subAdapter) {
 	return &subAdapter{sub: subBlocks}, &subAdapter{sub: subMini},
 		&subAdapter{sub: subProposal}, &subAdapter{sub: subVote}, &subAdapter{sub: subTx}
+}
+
+// GetGossipNodeID returns the libp2p peer ID used for self-message filtering.
+func GetGossipNodeID() string {
+	if Host == nil {
+		return ""
+	}
+	return Host.ID().String()
 }

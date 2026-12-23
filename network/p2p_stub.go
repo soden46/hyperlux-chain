@@ -31,4 +31,9 @@ type subAdapter struct{}
 
 func (a *subAdapter) Next(context.Context) (interface{}, error) { return nil, nil }
 
+// GetGossipNodeID returns the in-memory node ID used for self-message filtering.
+func GetGossipNodeID() string {
+	return GetNodeID()
+}
+
 var ErrP2PDisabled = errors.New("p2p disabled")

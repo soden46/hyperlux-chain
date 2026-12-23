@@ -6,10 +6,12 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"os/signal"
 	"runtime"
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/soden46/hyperlux-chain/consensus"
@@ -124,9 +126,33 @@ func handleInit() {
 }
 
 func handleStart() {
+	// validators.json wajib sudah ada; jangan generate otomatis
+	if _, err := os.Stat("validators.json"); err != nil {
+		log.Fatalf("❌ validators.json tidak ditemukan. Jalankan fix-validators terlebih dahulu.")
+	}
+
+	// Muat satu wallet dari env HYPERLUX_WALLET
+	walletPath := os.Getenv("HYPERLUX_WALLET")
+	if walletPath == "" {
+		log.Fatal("❌ HYPERLUX_WALLET tidak di-set")
+	}
+	w, err := wallet.LoadWallet(walletPath)
+	if err != nil {
+		log.Fatalf("❌ Gagal load HYPERLUX_WALLET %s: %v", walletPath, err)
+	}
+	ledger.ValidatorWallets[w.AddressEd] = w
+	fmt.Printf("✅ Proposer wallet: %s\n", w.AddressEd)
+
 	network.InitNetwork()
-	consensus.InitConsensus() // ini juga akan AutoLoad validator wallets & start block producer
-	fmt.Println("✅ Node is running...")
+	consensus.InitConsensus() // mulai block producer (proposer round-robin)
+
+	fmt.Println("✅ Node is running... (tekan Ctrl+C untuk berhenti)")
+
+	// Tetap hidup sampai menerima sinyal interrupt
+	sigCh := make(chan os.Signal, 1)
+	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+	<-sigCh
+	fmt.Println("🛑 Node berhenti.")
 }
 
 func handleTx() {

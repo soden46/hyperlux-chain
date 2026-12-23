@@ -112,7 +112,7 @@ func makeGossipVote(t *testing.T, w *wallet.Wallet, height int, hash string, yes
 func TestHandleProposal_WrongProposerRejected(t *testing.T) {
 	wallets := setupGossipTest(t, 3)
 
-	exp := expectedProposer(1)
+	exp := ExpectedProposer(1)
 	wrong := wallets[0]
 	for _, w := range wallets {
 		if w.AddressEd != exp {
@@ -133,7 +133,7 @@ func TestHandleProposal_WrongProposerRejected(t *testing.T) {
 func TestHandleProposal_InvalidBlockNotVoted(t *testing.T) {
 	wallets := setupGossipTest(t, 3)
 
-	exp := expectedProposer(1)
+	exp := ExpectedProposer(1)
 	proposer := findWalletByAddr(wallets, exp)
 
 	tx := ledger.NewTransaction(proposer, wallets[1].AddressEd, 100)
@@ -157,7 +157,7 @@ func TestHandleProposal_InvalidBlockNotVoted(t *testing.T) {
 func TestHandleVote_NoDoubleVote(t *testing.T) {
 	wallets := setupGossipTest(t, 3)
 
-	exp := expectedProposer(1)
+	exp := ExpectedProposer(1)
 	proposer := findWalletByAddr(wallets, exp)
 
 	block := makeGossipBlock(t, proposer, wallets[1].AddressEd, 1, ledger.Blockchain[0].Hash)
@@ -176,7 +176,7 @@ func TestHandleVote_NoDoubleVote(t *testing.T) {
 func TestHandleVote_TwoOfThreeNoApply(t *testing.T) {
 	wallets := setupGossipTest(t, 3)
 
-	exp := expectedProposer(1)
+	exp := ExpectedProposer(1)
 	proposer := findWalletByAddr(wallets, exp)
 
 	block := makeGossipBlock(t, proposer, wallets[1].AddressEd, 1, ledger.Blockchain[0].Hash)
@@ -211,7 +211,7 @@ func TestHandleVote_TwoOfThreeNoApply(t *testing.T) {
 func TestHandleVote_ThreeVotesApplyOnce(t *testing.T) {
 	wallets := setupGossipTest(t, 3)
 
-	exp := expectedProposer(1)
+	exp := ExpectedProposer(1)
 	proposer := findWalletByAddr(wallets, exp)
 
 	block := makeGossipBlock(t, proposer, wallets[1].AddressEd, 1, ledger.Blockchain[0].Hash)
@@ -246,7 +246,7 @@ func TestHandleVote_ThreeVotesApplyOnce(t *testing.T) {
 func TestHandleVote_FakeVoteIgnored(t *testing.T) {
 	wallets := setupGossipTest(t, 3)
 
-	exp := expectedProposer(1)
+	exp := ExpectedProposer(1)
 	proposer := findWalletByAddr(wallets, exp)
 
 	block := makeGossipBlock(t, proposer, wallets[1].AddressEd, 1, ledger.Blockchain[0].Hash)
@@ -278,7 +278,7 @@ func TestHandleVote_FakeVoteIgnored(t *testing.T) {
 func TestHandleProposal_NonProposerNodeReceivesAndApplies(t *testing.T) {
 	wallets := setupGossipTest(t, 3)
 
-	exp := expectedProposer(1)
+	exp := ExpectedProposer(1)
 	proposer := findWalletByAddr(wallets, exp)
 
 	block := makeGossipBlock(t, proposer, wallets[1].AddressEd, 1, ledger.Blockchain[0].Hash)
@@ -354,7 +354,7 @@ func TestHandleProposal_UnregisteredWalletRejected(t *testing.T) {
 func TestHandleVote_ApplyFailureAllowsRetry(t *testing.T) {
 	wallets := setupGossipTest(t, 3)
 
-	exp := expectedProposer(1)
+	exp := ExpectedProposer(1)
 	proposer := findWalletByAddr(wallets, exp)
 
 	// Proposal height 1
