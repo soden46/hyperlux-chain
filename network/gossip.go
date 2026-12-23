@@ -1,6 +1,7 @@
 package network
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -10,26 +11,65 @@ import (
 	"github.com/soden46/hyperlux-chain/wallet"
 )
 
+// maxGossipMsgSize adalah batas ukuran pesan gossip (64 KB).
+const maxGossipMsgSize = 64 * 1024
+
+// receivedMsg adalah hasil decoding pesan dari pubsub subscription.
+type receivedMsg struct {
+	Data []byte
+	From string
+}
+
+// gossipEnvelope enveloppes pesan gossip dengan tipe dan payload.
+type gossipEnvelope struct {
+	Type string `json:"type"`
+	Data []byte `json:"data"`
+}
+
+// jsonMsg marshalkan nilai ke gossipEnvelope JSON.
+func jsonMsg(t string, v interface{}) ([]byte, error) {
+	data, err := json.Marshal(v)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(gossipEnvelope{Type: t, Data: data})
+}
+
+// ================= Gossip =================
+
 func StartGossip() {
-	sb, sm := getSubs()
-	if sb == nil && sm == nil {
+	sb, sm, sp, sv, stx := getSubs()
+	if sb == nil && sm == nil && sp == nil && sv == nil && stx == nil {
 		fmt.Println("🗣️ Gossip (local-only): P2P not active")
 		return
 	}
 	fmt.Println("🗣️ Gossip protocol started")
 
+	// Loop blok dari peer -> HandleProposal (tidak append langsung).
 	go func() {
-		if sb == nil { return }
+		if sb == nil {
+			return
+		}
 		for {
-			msg, err := sb.Next(nil)
-			if err != nil { return }
-			var blk ledger.Block
-			if err := json.Unmarshal(msg.Data, &blk); err != nil {
+			msg, err := sb.Next(context.Background())
+			if err != nil {
+				return
+			}
+			rm, ok := msg.(receivedMsg)
+			if !ok {
 				continue
 			}
-			// Blok dari peer tidak boleh di-append langsung (langkah 4).
-			// Teruskan ke HandleProposal hanya jika node punya wallet;
-			// jika belum ada (langkah 6), abaikan dengan log.
+			if len(rm.Data) > maxGossipMsgSize {
+				fmt.Printf("⚠️ Gossip block too large: %d bytes (max %d)\n", len(rm.Data), maxGossipMsgSize)
+				continue
+			}
+			if rm.From == GetNodeID() {
+				continue
+			}
+			var blk ledger.Block
+			if err := json.Unmarshal(rm.Data, &blk); err != nil {
+				continue
+			}
 			w := nodeWallet()
 			if w == nil {
 				fmt.Printf("📥 Block %d from peer ignored (no local wallet)\n", blk.Index)
@@ -43,12 +83,150 @@ func StartGossip() {
 		}
 	}()
 
+	// Loop proposal -> HandleProposal -> siarkan vote hasilnya.
 	go func() {
-		if sm == nil { return }
+		if sp == nil {
+			return
+		}
 		for {
-			msg, err := sm.Next(nil)
-			if err != nil { return }
-			mb, err := decodeMiniBlock(msg.Data)
+			msg, err := sp.Next(context.Background())
+			if err != nil {
+				return
+			}
+			rm, ok := msg.(receivedMsg)
+			if !ok {
+				continue
+			}
+			if len(rm.Data) > maxGossipMsgSize {
+				fmt.Printf("⚠️ Gossip proposal too large: %d bytes (max %d)\n", len(rm.Data), maxGossipMsgSize)
+				continue
+			}
+			if rm.From == GetNodeID() {
+				continue
+			}
+			var env gossipEnvelope
+			if err := json.Unmarshal(rm.Data, &env); err != nil {
+				continue
+			}
+			if env.Type != "proposal" {
+				continue
+			}
+			var blk ledger.Block
+			if err := json.Unmarshal(env.Data, &blk); err != nil {
+				continue
+			}
+			w := nodeWallet()
+			if w == nil {
+				fmt.Printf("📥 Proposal %d ignored (no local wallet)\n", blk.Index)
+				continue
+			}
+			vote, err := HandleProposal(blk, w)
+			if err != nil {
+				fmt.Printf("📥 Proposal %d rejected: %v\n", blk.Index, err)
+				continue
+			}
+			if err := BroadcastVote(vote); err != nil {
+				fmt.Printf("⚠️ Gagal siarkan vote: %v\n", err)
+			}
+			fmt.Printf("📥 Proposal %d dari peer, vote siarkan\n", blk.Index)
+		}
+	}()
+
+	// Loop vote -> HandleVote.
+	go func() {
+		if sv == nil {
+			return
+		}
+		for {
+			msg, err := sv.Next(context.Background())
+			if err != nil {
+				return
+			}
+			rm, ok := msg.(receivedMsg)
+			if !ok {
+				continue
+			}
+			if len(rm.Data) > maxGossipMsgSize {
+				fmt.Printf("⚠️ Gossip vote too large: %d bytes (max %d)\n", len(rm.Data), maxGossipMsgSize)
+				continue
+			}
+			if rm.From == GetNodeID() {
+				continue
+			}
+			var env gossipEnvelope
+			if err := json.Unmarshal(rm.Data, &env); err != nil {
+				continue
+			}
+			if env.Type != "vote" {
+				continue
+			}
+			var v ledger.Vote
+			if err := json.Unmarshal(env.Data, &v); err != nil {
+				continue
+			}
+			if err := HandleVote(v); err != nil {
+				fmt.Printf("📥 Vote ditolak: %v\n", err)
+				continue
+			}
+			fmt.Printf("📥 Vote height %d dari peer diterima\n", v.Height)
+		}
+	}()
+
+	// Loop transaksi -> GatewayAcceptTx (tidak disiarkan ulang terus-menerus).
+	go func() {
+		if stx == nil {
+			return
+		}
+		for {
+			msg, err := stx.Next(context.Background())
+			if err != nil {
+				return
+			}
+			rm, ok := msg.(receivedMsg)
+			if !ok {
+				continue
+			}
+			if len(rm.Data) > maxGossipMsgSize {
+				fmt.Printf("⚠️ Gossip tx too large: %d bytes (max %d)\n", len(rm.Data), maxGossipMsgSize)
+				continue
+			}
+			if rm.From == GetNodeID() {
+				continue
+			}
+			var env gossipEnvelope
+			if err := json.Unmarshal(rm.Data, &env); err != nil {
+				continue
+			}
+			if env.Type != "tx" {
+				continue
+			}
+			var tx ledger.Transaction
+			if err := json.Unmarshal(env.Data, &tx); err != nil {
+				continue
+			}
+			if err := GatewayAcceptTx(tx); err != nil {
+				fmt.Printf("📥 Tx ditolak: %v\n", err)
+				continue
+			}
+			fmt.Printf("📥 Tx dari peer diterima via gateway\n")
+		}
+	}()
+
+	// Loop mini-block (langsung).
+	go func() {
+		if sm == nil {
+			return
+		}
+		for {
+			msg, err := sm.Next(context.Background())
+			if err != nil {
+				return
+			}
+			rm, ok := msg.(receivedMsg)
+			if !ok {
+				continue
+			}
+			mb, err := decodeMiniBlock(rm.Data)
 			if err != nil || !VerifyMiniBlock(mb) {
 				continue
 			}
@@ -220,8 +398,6 @@ func HandleVote(vote ledger.Vote) error {
 	var votesToApply []ledger.Vote
 	var blockToApply ledger.Block
 	if yesCount >= threshold && !appliedHeights[vote.Height] {
-		// Tandai applied untuk mencegah apply ganda concurrent, sebelum
-		// melepaskan kunci.
 		appliedHeights[vote.Height] = true
 		shouldApply = true
 		for _, v := range votesRecv[vote.Height] {
@@ -238,14 +414,11 @@ func HandleVote(vote ledger.Vote) error {
 		qcStr := ledger.EncodeQuorumCert(&qc)
 		blockToApply.QuorumCert = qcStr
 		if err := ledger.ApplyBlock(blockToApply); err != nil {
-			// ApplyBlock gagal: buka kembali appliedHeights agar height
-			// masih dapat diproses ulang. Proposal dan vote tetap tersimpan.
 			proposalMu.Lock()
 			appliedHeights[vote.Height] = false
 			proposalMu.Unlock()
 			return fmt.Errorf("apply block: %w", err)
 		}
-		// Hapus proposal/vote HANYA setelah ApplyBlock sukses.
 		proposalMu.Lock()
 		delete(proposals, vote.Height)
 		delete(votesRecv, vote.Height)

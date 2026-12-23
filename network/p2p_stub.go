@@ -3,6 +3,7 @@
 package network
 
 import (
+	"context"
 	"errors"
 
 	"github.com/soden46/hyperlux-chain/ledger"
@@ -16,14 +17,18 @@ func BroadcastBlock(_ ledger.Block) error { return nil }
 
 func PublishMiniBlockP2P(_ MiniBlock) error { return nil }
 
-func getSubs() (interface{ Next(interface{}) (*msg, error) }, interface{ Next(interface{}) (*msg, error) }) {
-	// dummy to satisfy StartGossip(); we won't use it.
-	return nil, nil
+func BroadcastProposal(_ ledger.Block) error { return nil }
+
+func BroadcastVote(_ ledger.Vote) error { return nil }
+
+func BroadcastTx(_ ledger.Transaction) error { return nil }
+
+func getSubs() (*subAdapter, *subAdapter, *subAdapter, *subAdapter, *subAdapter) {
+	return nil, nil, nil, nil, nil
 }
 
-// minimal type to satisfy interface in stub; not used.
-type msg struct {
-	Data []byte
-}
+type subAdapter struct{}
+
+func (a *subAdapter) Next(context.Context) (interface{}, error) { return nil, nil }
 
 var ErrP2PDisabled = errors.New("p2p disabled")
