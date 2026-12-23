@@ -27,6 +27,7 @@ func InitDB() {
 		log.Fatalf("❌ gagal buka DB: %v", err)
 	}
 	fmt.Println("✅ Storage engine initialized")
+	LoadVotedHeights()
 }
 
 // ===== BALANCES =====
@@ -92,5 +93,28 @@ func LoadNonceTable() {
 	data, _ := db.Get([]byte("nonce_table"), nil)
 	if len(data) > 0 {
 		_ = json.Unmarshal(data, &NonceTable)
+	}
+}
+
+// ===== VOTED HEIGHTS =====
+func SaveVotedHeights() {
+	if db == nil {
+		return
+	}
+	VotedMu.RLock()
+	defer VotedMu.RUnlock()
+	data, _ := json.Marshal(VotedAtHeight)
+	_ = db.Put([]byte("voted_heights"), data, nil)
+}
+
+func LoadVotedHeights() {
+	if db == nil {
+		return
+	}
+	data, _ := db.Get([]byte("voted_heights"), nil)
+	if len(data) > 0 {
+		VotedMu.Lock()
+		defer VotedMu.Unlock()
+		_ = json.Unmarshal(data, &VotedAtHeight)
 	}
 }

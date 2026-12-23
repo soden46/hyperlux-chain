@@ -59,3 +59,37 @@ func GetMempoolSize() int {
 	defer MempoolMu.RUnlock()
 	return len(Mempool)
 }
+
+// ================= Vote tracking per height =================
+
+var (
+	VotedAtHeight = map[int]map[string]bool{}
+	VotedMu       sync.RWMutex
+)
+
+// HasVoted returns true if validator has already voted at the given height.
+func HasVoted(height int, addr string) bool {
+	VotedMu.RLock()
+	defer VotedMu.RUnlock()
+	if m, ok := VotedAtHeight[height]; ok {
+		return m[addr]
+	}
+	return false
+}
+
+// MarkVoted records that a validator voted at the given height.
+func MarkVoted(height int, addr string) {
+	VotedMu.Lock()
+	defer VotedMu.Unlock()
+	if VotedAtHeight[height] == nil {
+		VotedAtHeight[height] = map[string]bool{}
+	}
+	VotedAtHeight[height][addr] = true
+}
+
+// ClearVotedHeight removes vote records for a height (used after chain advance).
+func ClearVotedHeight(height int) {
+	VotedMu.Lock()
+	defer VotedMu.Unlock()
+	delete(VotedAtHeight, height)
+}

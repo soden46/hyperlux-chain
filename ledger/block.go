@@ -4,6 +4,7 @@ import (
 	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -20,6 +21,7 @@ type Block struct {
 	MerkleRoot   string        `json:"merkle_root"`
 	Proposer     string        `json:"proposer"` // validator address
 	Signature    string        `json:"signature"` // proposer signature of block hash
+	QuorumCert   string        `json:"quorum_cert"`
 	Transactions []Transaction `json:"transactions"`
 }
 
@@ -251,4 +253,158 @@ func ValidateBlock(b Block) bool {
 	}
 
 	return true
+}
+
+// ================== Vote & Quorum Certificate ==================
+
+type Vote struct {
+	Height        int    `json:"height"`
+	Hash          string `json:"hash"`
+	Yes           bool   `json:"yes"`
+	ValidatorAddr string `json:"validator_addr"`
+	Signature     string `json:"signature"`
+}
+
+type QuorumCert struct {
+	Votes []Vote `json:"votes"`
+}
+
+// voteSignData builds the signed payload for a vote: prefix "vote", height, hash, yes/no.
+func voteSignData(height int, hash string, yes bool) string {
+	yesNo := "no"
+	if yes {
+		yesNo = "yes"
+	}
+	return fmt.Sprintf("vote|%d|%s|%s", height, hash, yesNo)
+}
+
+// SignVote creates an ed25519 signature over the vote payload.
+func SignVote(w *wallet.Wallet, height int, hash string, yes bool) (string, error) {
+	data := []byte(voteSignData(height, hash, yes))
+	sig := w.SignEd(data)
+	return hex.EncodeToString(sig), nil
+}
+
+// VerifyVote checks a vote's signature using the validator's PubKey from the registry.
+func VerifyVote(v Vote) bool {
+	pubKeyHex := ""
+	for _, val := range Validators {
+		if val.Address == v.ValidatorAddr {
+			pubKeyHex = val.PubKey
+			break
+		}
+	}
+	if pubKeyHex == "" {
+		return false
+	}
+
+	pubBytes, err1 := hex.DecodeString(pubKeyHex)
+	sigBytes, err2 := hex.DecodeString(v.Signature)
+	if err1 != nil || err2 != nil {
+		return false
+	}
+	if len(pubBytes) != ed25519.PublicKeySize {
+		return false
+	}
+
+	data := []byte(voteSignData(v.Height, v.Hash, v.Yes))
+	return ed25519.Verify(ed25519.PublicKey(pubBytes), data, sigBytes)
+}
+
+// EncodeQuorumCert serializes a QuorumCert to JSON string.
+func EncodeQuorumCert(qc *QuorumCert) string {
+	b, _ := json.Marshal(qc)
+	return string(b)
+}
+
+// DecodeQuorumCert deserializes a QuorumCert from JSON string.
+func DecodeQuorumCert(s string) (*QuorumCert, error) {
+	var qc QuorumCert
+	err := json.Unmarshal([]byte(s), &qc)
+	return &qc, err
+}
+
+// VerifyQuorumCert validates that YES votes with unique, valid signatures reach quorum (2n/3 + 1).
+func VerifyQuorumCert(qc *QuorumCert) bool {
+	if qc == nil || len(qc.Votes) == 0 {
+		return false
+	}
+	n := len(Validators)
+	if n == 0 {
+		return false
+	}
+	threshold := 2*n/3 + 1
+
+	seen := make(map[string]bool)
+	yesCount := 0
+	for _, v := range qc.Votes {
+		if !v.Yes {
+			continue
+		}
+		if seen[v.ValidatorAddr] {
+			continue // duplicate vote from same validator
+		}
+		if !VerifyVote(v) {
+			return false
+		}
+		seen[v.ValidatorAddr] = true
+		yesCount++
+	}
+	return yesCount >= threshold
+}
+
+// ApplyBlock applies a validated block to state: balances, nonces, fee, reward.
+// Rule 4: rejects block without valid QuorumCert. Only called after quorum is reached.
+func ApplyBlock(b Block) error {
+	// Rule 4: reject without valid QuorumCert
+	qc, err := DecodeQuorumCert(b.QuorumCert)
+	if err != nil {
+		return fmt.Errorf("decode quorum cert: %w", err)
+	}
+	if !VerifyQuorumCert(qc) {
+		return fmt.Errorf("invalid quorum cert")
+	}
+
+	// Validate block structure (reads global state, no mutation)
+	if !ValidateBlock(b) {
+		return fmt.Errorf("invalid block")
+	}
+
+	// Check chain tip
+	if len(Blockchain) == 0 {
+		return fmt.Errorf("genesis missing")
+	}
+	last := Blockchain[len(Blockchain)-1]
+	if b.Index != last.Index+1 {
+		return fmt.Errorf("index mismatch: got %d want %d", b.Index, last.Index+1)
+	}
+	if b.PrevHash != last.Hash {
+		return fmt.Errorf("prev hash mismatch")
+	}
+
+	// Apply state changes
+	BalanceMu.Lock()
+	NonceTableMu.Lock()
+
+	totalFees := 0
+	for _, tx := range b.Transactions {
+		cost := tx.Amount + tx.Fee
+		Balances[tx.From] -= cost
+		Balances[tx.To] += tx.Amount
+		NonceTable[tx.From] = tx.Nonce
+		totalFees += tx.Fee
+	}
+
+	// Reward proposer (fee + fixed reward)
+	Balances[b.Proposer] += totalFees + 5
+
+	NonceTableMu.Unlock()
+	BalanceMu.Unlock()
+
+	// Append to chain
+	Blockchain = append(Blockchain, b)
+
+	SaveAllData()
+	SaveVotedHeights()
+	return nil
 }
