@@ -20,16 +20,17 @@ import (
 	"github.com/soden46/hyperlux-chain/wallet"
 )
 
-// RunCLI adalah fungsi utama untuk menjalankan antarmuka baris perintah
-func RunCLI() {
+// RunCLI adalah fungsi utama untuk menjalankan antarmuka baris perintah.
+// Mengembalikan exit code (0 = sukses, 1 = error muat data).
+func RunCLI() int {
 	if len(os.Args) < 2 {
 		printUsage()
-		return
+		return 0
 	}
 
 	if err := ledger.LoadAllData(); err != nil {
 		fmt.Println("❌ LoadAllData error:", err)
-		return
+		return 1
 	}
 
 	cmd := os.Args[1]
@@ -37,17 +38,32 @@ func RunCLI() {
 	switch cmd {
 	// ================= LEDGER & NODE =================
 	case "init":
-		handleInit()
+		if err := handleInit(); err != nil {
+			fmt.Println("❌ InitLedger error:", err)
+			return 1
+		}
 	case "start":
-		handleStart()
+		if err := handleStart(); err != nil {
+			fmt.Println("❌", err)
+			return 1
+		}
 
 	// ================= TRANSAKSI =================
 	case "tx":
-		handleTx()
+		if err := handleTx(); err != nil {
+			fmt.Println("❌", err)
+			return 1
+		}
 	case "tx-bulk":
-		handleTxBulk()
+		if err := handleTxBulk(); err != nil {
+			fmt.Println("❌", err)
+			return 1
+		}
 	case "tx-bulk-random-parallel":
-		handleTxBulkRandomParallel()
+		if err := handleTxBulkRandomParallel(); err != nil {
+			fmt.Println("❌", err)
+			return 1
+		}
 	case "tx-bulk-multi":
 		handleTxBulkMulti()
 
@@ -87,6 +103,7 @@ func RunCLI() {
 		fmt.Println("Unknown command:", cmd)
 		printUsage()
 	}
+	return 0
 }
 
 // ================= FUNGSI UTILITY =================
@@ -125,27 +142,24 @@ func ensureValidatorsReady() {
 	ledger.AutoLoadValidatorWallets()
 }
 
-func handleInit() {
-	if err := ledger.InitLedger(); err != nil {
-		fmt.Println("❌ InitLedger error:", err)
-		return
-	}
+func handleInit() error {
+	return ledger.InitLedger()
 }
 
-func handleStart() {
+func handleStart() error {
 	// validators.json wajib sudah ada; jangan generate otomatis
 	if _, err := os.Stat("validators.json"); err != nil {
-		log.Fatalf("❌ validators.json tidak ditemukan. Jalankan fix-validators terlebih dahulu.")
+		return fmt.Errorf("validators.json tidak ditemukan. Jalankan fix-validators terlebih dahulu.")
 	}
 
 	// Muat satu wallet dari env HYPERLUX_WALLET
 	walletPath := os.Getenv("HYPERLUX_WALLET")
 	if walletPath == "" {
-		log.Fatal("❌ HYPERLUX_WALLET tidak di-set")
+		return fmt.Errorf("HYPERLUX_WALLET tidak di-set")
 	}
 	w, err := wallet.LoadWallet(walletPath)
 	if err != nil {
-		log.Fatalf("❌ Gagal load HYPERLUX_WALLET %s: %v", walletPath, err)
+		return fmt.Errorf("gagal load HYPERLUX_WALLET %s: %w", walletPath, err)
 	}
 	ledger.ValidatorWallets[w.AddressEd] = w
 	fmt.Printf("✅ Proposer wallet: %s\n", w.AddressEd)
@@ -160,12 +174,13 @@ func handleStart() {
 	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
 	<-sigCh
 	fmt.Println("🛑 Node berhenti.")
+	return nil
 }
 
-func handleTx() {
+func handleTx() error {
 	if len(os.Args) < 6 || os.Args[2] != "send" {
 		fmt.Println("Usage: hyperlux -tx send <to> <amount> <walletfile>")
-		return
+		return nil
 	}
 	to := os.Args[3]
 	amount, err := strconv.Atoi(os.Args[4])
@@ -176,23 +191,24 @@ func handleTx() {
 
 	w, err := wallet.LoadWallet(walletFile)
 	if err != nil {
-		log.Fatal("❌ Gagal load wallet:", err)
+		return fmt.Errorf("gagal load wallet: %w", err)
 	}
 
 	tx := ledger.NewTransaction(w, to, amount)
 	if err := ledger.ValidateAndAddToMempool(tx); err != nil {
-		log.Fatal("❌", err)
+		return err
 	}
 
 	hash := ledger.HashTransaction(tx)
 	fmt.Println("✅ TX berhasil dikirim")
 	fmt.Println("TX Hash:", hash)
+	return nil
 }
 
-func handleTxBulk() {
+func handleTxBulk() error {
 	if len(os.Args) < 5 {
 		fmt.Println("Usage: hyperlux -tx-bulk <count> <to> <walletfile>")
-		return
+		return nil
 	}
 	count, _ := strconv.Atoi(os.Args[2])
 	to := os.Args[3]
@@ -200,22 +216,23 @@ func handleTxBulk() {
 
 	w, err := wallet.LoadWallet(walletFile)
 	if err != nil {
-		log.Fatal("❌ Gagal load wallet:", err)
+		return fmt.Errorf("gagal load wallet: %w", err)
 	}
 
 	for i := 0; i < count; i++ {
 		tx := ledger.NewTransaction(w, to, 1)
 		if err := ledger.ValidateAndAddToMempool(tx); err != nil {
-			log.Fatal("❌", err)
+			return err
 		}
 	}
 	fmt.Printf("✅ %d transaksi berhasil ditambahkan ke mempool\n", count)
+	return nil
 }
 
-func handleTxBulkRandomParallel() {
+func handleTxBulkRandomParallel() error {
 	if len(os.Args) < 5 {
 		fmt.Println("Usage: hyperlux -tx-bulk-random-parallel <count> <walletfile> <workers>")
-		return
+		return nil
 	}
 	count, _ := strconv.Atoi(os.Args[2])
 	walletFile := os.Args[3]
@@ -223,7 +240,7 @@ func handleTxBulkRandomParallel() {
 
 	w, err := wallet.LoadWallet(walletFile)
 	if err != nil {
-		log.Fatal("❌ Gagal load wallet:", err)
+		return fmt.Errorf("gagal load wallet: %w", err)
 	}
 
 	fmt.Printf("🚀 Mulai parallel TX generator: total=%d, workers=%d\n", count, workers)
@@ -254,6 +271,7 @@ func handleTxBulkRandomParallel() {
 	wg.Wait()
 
 	fmt.Printf("✅ %d TX berhasil dimasukkan ke mempool secara paralel\n", count)
+	return nil
 }
 
 func handleTxBulkMulti() {

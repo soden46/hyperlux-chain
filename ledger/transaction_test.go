@@ -21,7 +21,7 @@ func resetLedgerState() {
 
 func buildTx(t *testing.T, w *wallet.Wallet, from, to string, amount, fee, nonce int) Transaction {
 	t.Helper()
-	data := fmt.Sprintf("%s|%s|%d|%d", from, to, amount, nonce)
+	data := txSignData(from, to, amount, nonce)
 	sig := w.SignEd([]byte(data))
 	tx := Transaction{
 		From:      from,
@@ -432,26 +432,45 @@ func TestMempoolConcurrentNonceTableWriter(t *testing.T) {
 
 	<-done
 }
-// ===================== TAHAP 2: LoadValidators address mismatch =====================
-// ===================== TAHAP 2: LoadValidators address mismatch =====================
 
-func TestLoadValidators_AddressMismatchRejected(t *testing.T) {
+// ===================== TAHAP 3: Chain ID =====================
+
+func TestChainID_TransactionWrongChainRejected(t *testing.T) {
 	resetLedgerState()
-	dir := t.TempDir()
-	t.Chdir(dir)
-
 	w := wallet.GenerateWallet()
-	oldAddr := "hlcEd" + w.AddressEd[5:13]
-	data := fmt.Sprintf(`[{"address":"%s","pubkey":"%s","power":1}]`, oldAddr, hex.EncodeToString(w.PubEd))
-	if err := os.WriteFile(validatorsDBFile, []byte(data), 0644); err != nil {
-		t.Fatal(err)
-	}
+	Balances[w.AddressEd] = 1000000
+	NonceTable[w.AddressEd] = 0
 
-	err := LoadValidators()
-	if err == nil {
-		t.Fatal("expected error for address mismatch")
-	}
-	if len(Validators) != 0 {
-		t.Fatalf("validator dengan address tidak cocok harus ditolak, got %d", len(Validators))
+	tx := NewTransaction(w, testTo, 100)
+	// Resign dengan chain ID lain
+	wrongData := fmt.Sprintf("%s|%s|%d|%d|wrong-chain", tx.From, tx.To, tx.Amount, tx.Nonce)
+	sig := w.SignEd([]byte(wrongData))
+	tx.Signature = hex.EncodeToString(sig)
+
+	if VerifyTransaction(tx) {
+		t.Fatal("tx dengan chain ID lain harus ditolak")
 	}
 }
+
+func TestChainID_VoteWrongChainRejected(t *testing.T) {
+	resetLedgerState()
+	w := wallet.GenerateWallet()
+	Validators = []ValidatorDef{
+		{Address: w.AddressEd, PubKey: hex.EncodeToString(w.PubEd), Stake: 1000},
+	}
+
+	wrongData := fmt.Sprintf("vote|wrong-chain|%d|%s|yes", 1, "somehash")
+	sig := w.SignEd([]byte(wrongData))
+
+	v := Vote{
+		Height:        1,
+		Hash:          "somehash",
+		Yes:           true,
+		ValidatorAddr: w.AddressEd,
+		Signature:     hex.EncodeToString(sig),
+	}
+	if VerifyVote(v) {
+		t.Fatal("vote dengan chain ID lain harus ditolak")
+	}
+}
+

@@ -13,6 +13,17 @@ import (
 	"github.com/soden46/hyperlux-chain/wallet"
 )
 
+// ChainID adalah identitas jaringan yang dimasukkan ke data yang di-sign
+// untuk transaksi, vote, dan hash blok agar tanda tangan tidak berlaku
+// lintas chain yang berbeda.
+const ChainID = "hyperlux-1"
+
+// txSignData membentuk payload yang di-sign untuk transaksi (satu fungsi
+// untuk sign dan verify).
+func txSignData(from, to string, amount, nonce int) string {
+	return fmt.Sprintf("%s|%s|%d|%d|%s", from, to, amount, nonce, ChainID)
+}
+
 // ===================== Data Types =====================
 
 type Transaction struct {
@@ -30,7 +41,7 @@ type Transaction struct {
 func NewTransaction(w *wallet.Wallet, to string, amount int) Transaction {
 	nonce := GetNextNonce(w.AddressEd)
 
-	data := fmt.Sprintf("%s|%s|%d|%d", w.AddressEd, to, amount, nonce)
+	data := txSignData(w.AddressEd, to, amount, nonce)
 	sig := w.SignEd([]byte(data))
 
 	tx := Transaction{
@@ -343,8 +354,7 @@ func VerifyTransaction(tx Transaction) bool {
 		return false
 	}
 
-	data := fmt.Sprintf("%s|%s|%d|%d", tx.From, tx.To, tx.Amount, tx.Nonce)
-	return ed25519.Verify(ed25519.PublicKey(pubBytes), []byte(data), sigBytes)
+	return ed25519.Verify(ed25519.PublicKey(pubBytes), []byte(txSignData(tx.From, tx.To, tx.Amount, tx.Nonce)), sigBytes)
 }
 
 func EncodeTransaction(tx Transaction) []byte {
