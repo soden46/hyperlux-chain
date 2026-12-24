@@ -174,7 +174,9 @@ func handleStart() error {
 	fmt.Printf("✅ Proposer wallet: %s\n", w.AddressEd)
 
 	network.InitNetwork()
-	network.StartAPI() // HTTP API hanya di 127.0.0.1 untuk CLI
+	if err := network.StartAPI(); err != nil {
+		return fmt.Errorf("gagal start HTTP API: %w", err)
+	}
 	consensus.InitConsensus() // mulai block producer (proposer round-robin)
 
 	fmt.Println("✅ Node is running... (tekan Ctrl+C untuk berhenti)")

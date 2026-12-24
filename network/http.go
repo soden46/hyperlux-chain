@@ -66,13 +66,18 @@ func apiBindAddr() string {
 //   GET  /nonce?addr=<address>  -> nonce berikutnya untuk address
 //   POST /tx                    -> terima tx sudah dit-sign, validasi + siarkan
 //   GET  /mempool               -> ukuran mempool (observabilitas)
-func StartAPI() {
+func StartAPI() error {
 	apiStartMu.Lock()
 	defer apiStartMu.Unlock()
 	if apiStarted {
-		return
+		return nil
 	}
 	addr := apiBindAddr()
+
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return fmt.Errorf("port %s sudah dipakai: %w", addr, err)
+	}
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("/nonce", handleNonce)
@@ -86,12 +91,13 @@ func StartAPI() {
 	}
 
 	go func() {
-		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
 			fmt.Printf("⚠️ HTTP API berhenti: %v\n", err)
 		}
 	}()
 	apiStarted = true
 	fmt.Printf("🌐 HTTP API listening on %s\n", addr)
+	return nil
 }
 
 // StopAPI menghentikan HTTP API (digunakan tes).
@@ -141,8 +147,15 @@ func handleTx(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Validasi dan masukkan ke mempool (satu kali).
-	if err := GatewayAcceptTx(tx); err != nil {
+	// Validasi sinkron: rate limit (jika public node) lalu ValidateAndAddToMempool.
+	if currentRole == RolePublic {
+		b, wgt := laneFor(tx)
+		if !b.allow(wgt) {
+			http.Error(w, "reject: rate limited", http.StatusTooManyRequests)
+			return
+		}
+	}
+	if err := ledger.ValidateAndAddToMempool(tx); err != nil {
 		http.Error(w, "reject: "+err.Error(), http.StatusBadRequest)
 		return
 	}

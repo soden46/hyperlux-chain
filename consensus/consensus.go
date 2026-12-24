@@ -114,6 +114,11 @@ func CommitBlock() {
 		return
 	}
 
+	// Hitung vote proposer sendiri lewat HandleVote (quorum 1 validator).
+	if err := network.HandleVote(vote); err != nil {
+		fmt.Printf("⚠️ HandleVote self: %v\n", err)
+	}
+
 	// Siarkan proposal dan vote ke jaringan
 	if err := network.BroadcastProposal(block); err != nil {
 		fmt.Printf("⚠️ Gagal siarkan proposal: %v\n", err)
