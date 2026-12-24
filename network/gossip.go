@@ -366,6 +366,67 @@ func HandleProposal(block ledger.Block, w *wallet.Wallet) (ledger.Vote, error) {
 	return vote, nil
 }
 
+// TryFinalize checks quorum for height and applies block if reached.
+func TryFinalize(height int) error {
+	proposalMu.Lock()
+	rec, ok := proposals[height]
+	if !ok {
+		proposalMu.Unlock()
+		return fmt.Errorf("no proposal for height %d", height)
+	}
+	if votesRecv[height] == nil {
+		proposalMu.Unlock()
+		return nil
+	}
+	yesCount := 0
+	for _, v := range votesRecv[height] {
+		if v.Yes {
+			yesCount++
+		}
+	}
+	n := len(ledger.Validators)
+	threshold := 2*n/3 + 1
+	if n == 0 {
+		proposalMu.Unlock()
+		return nil
+	}
+
+	var votesToApply []ledger.Vote
+	var blockToApply ledger.Block
+	shouldApply := false
+	if yesCount >= threshold && !appliedHeights[height] {
+		appliedHeights[height] = true
+		shouldApply = true
+		for _, v := range votesRecv[height] {
+			if v.Yes {
+				votesToApply = append(votesToApply, v)
+			}
+		}
+		blockToApply = rec.block
+	}
+	proposalMu.Unlock()
+
+	if !shouldApply {
+		return nil
+	}
+	qc := ledger.QuorumCert{Votes: votesToApply}
+	qcStr := ledger.EncodeQuorumCert(&qc)
+	blockToApply.QuorumCert = qcStr
+	if err := ledger.ApplyBlock(blockToApply); err != nil {
+		proposalMu.Lock()
+		appliedHeights[height] = false
+		proposalMu.Unlock()
+		return fmt.Errorf("apply block: %w", err)
+	}
+	proposalMu.Lock()
+	delete(proposals, height)
+	delete(votesRecv, height)
+	proposalMu.Unlock()
+	ledger.RemoveCommittedFromMempool(blockToApply.Transactions)
+	fmt.Printf("✅ Block %d applied via quorum cert (%d/%d YES)\n", blockToApply.Index, yesCount, n)
+	return nil
+}
+
 // HandleVote processes an incoming vote from a peer.
 // It verifies signature, height/hash match against stored proposal,
 // one vote per validator. When quorum reached, builds QuorumCert and
@@ -404,48 +465,7 @@ func HandleVote(vote ledger.Vote) error {
 	}
 
 	votesRecv[vote.Height][vote.ValidatorAddr] = vote
-
-	yesCount := 0
-	for _, v := range votesRecv[vote.Height] {
-		if v.Yes {
-			yesCount++
-		}
-	}
-
-	n := len(ledger.Validators)
-	threshold := 2*n/3 + 1
-
-	var shouldApply bool
-	var votesToApply []ledger.Vote
-	var blockToApply ledger.Block
-	if yesCount >= threshold && !appliedHeights[vote.Height] {
-		appliedHeights[vote.Height] = true
-		shouldApply = true
-		for _, v := range votesRecv[vote.Height] {
-			if v.Yes {
-				votesToApply = append(votesToApply, v)
-			}
-		}
-		blockToApply = rec.block
-	}
 	proposalMu.Unlock()
 
-	if shouldApply {
-		qc := ledger.QuorumCert{Votes: votesToApply}
-		qcStr := ledger.EncodeQuorumCert(&qc)
-		blockToApply.QuorumCert = qcStr
-		if err := ledger.ApplyBlock(blockToApply); err != nil {
-			proposalMu.Lock()
-			appliedHeights[vote.Height] = false
-			proposalMu.Unlock()
-			return fmt.Errorf("apply block: %w", err)
-		}
-		proposalMu.Lock()
-		delete(proposals, vote.Height)
-		delete(votesRecv, vote.Height)
-		proposalMu.Unlock()
-		ledger.RemoveCommittedFromMempool(blockToApply.Transactions)
-		fmt.Printf("✅ Block %d applied via quorum cert (%d/%d YES)\n", blockToApply.Index, yesCount, n)
-	}
-	return nil
+	return TryFinalize(vote.Height)
 }

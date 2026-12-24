@@ -10,7 +10,6 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
@@ -301,107 +300,9 @@ func handleTxBulkRandomParallel() error {
 	return nil
 }
 
-func handleTxBulkMulti() {
-	if len(os.Args) < 4 {
-		fmt.Println("Usage: hyperlux -tx-bulk-multi <walletCount> <perWallet>")
-		return
-	}
-	walletCount, _ := strconv.Atoi(os.Args[2])
-	perWallet, _ := strconv.Atoi(os.Args[3])
-
-	files, _ := os.ReadDir("bulk-wallets")
-	if len(files) < walletCount {
-		log.Fatalf("❌ Hanya ada %d wallet di bulk-wallets, butuh %d\n", len(files), walletCount)
-	}
-
-	var wg sync.WaitGroup
-	wg.Add(walletCount)
-
-	for i := 0; i < walletCount; i++ {
-		go func(id int) {
-			defer wg.Done()
-			w, _ := wallet.LoadWallet("bulk-wallets/" + files[id].Name())
-			for j := 0; j < perWallet; j++ {
-				rnd := make([]byte, 4)
-				rand.Read(rnd)
-				toAddr := "hlcRnd" + hex.EncodeToString(rnd)
-				tx := ledger.NewTransaction(w, toAddr, 1)
-				_ = ledger.ValidateAndAddToMempool(tx)
-			}
-		}(i)
-	}
-	wg.Wait()
-
-	fmt.Printf("🚀 Mulai spam: %d wallet × %d TX = %d total TX\n", walletCount, perWallet, walletCount*perWallet)
-}
-
 func handleStressTest() {
-	// Usage: stress-test <walletCount> <perWallet> <rounds> <intervalSeconds>
-	if len(os.Args) < 6 {
-		fmt.Println("Usage: hyperlux -stress-test <walletCount> <perWallet> <rounds> <intervalSeconds>")
-		return
-	}
-	walletCount, _ := strconv.Atoi(os.Args[2])
-	perWallet, _ := strconv.Atoi(os.Args[3])
-	maxRounds, _ := strconv.Atoi(os.Args[4])
-	interval, _ := strconv.Atoi(os.Args[5])
-
-	// Pastikan validator & wallet validator siap
-	ensureValidatorsReady()
-
-	fmt.Printf("🚀 Stress test started: %d wallet × %d TX per round, commit every %ds, for %d rounds\n",
-		walletCount, perWallet, interval, maxRounds)
-
-	for i := 0; i < maxRounds; i++ {
-		fmt.Printf("--- Round %d/%d ---\n", i+1, maxRounds)
-
-		files, err := os.ReadDir("bulk-wallets")
-		if err != nil || len(files) == 0 {
-			log.Fatal("❌ Tidak ada wallet di bulk-wallets/. Jalankan dulu wallet-bulk.")
-		}
-
-		if walletCount > len(files) {
-			walletCount = len(files)
-		}
-
-		var wg sync.WaitGroup
-		jobs := make(chan string, walletCount)
-
-		go func() {
-			for j := 0; j < walletCount; j++ {
-				jobs <- "bulk-wallets/" + files[j].Name()
-			}
-			close(jobs)
-		}()
-
-		workers := 10
-		wg.Add(workers)
-		for wID := 0; wID < workers; wID++ {
-			go func() {
-				defer wg.Done()
-				for file := range jobs {
-					w, err := wallet.LoadWallet(file)
-					if err != nil {
-						fmt.Println("❌ gagal load wallet:", file, err)
-						continue
-					}
-					for j := 0; j < perWallet; j++ {
-						rnd := make([]byte, 4)
-						rand.Read(rnd)
-						toAddr := "hlcRnd" + hex.EncodeToString(rnd)
-						tx := ledger.NewTransaction(w, toAddr, 1)
-						_ = ledger.ValidateAndAddToMempool(tx)
-					}
-				}
-			}()
-		}
-		wg.Wait()
-
-		consensus.CommitBlock()
-		ledger.SaveAllData()
-		time.Sleep(time.Duration(interval) * time.Second)
-	}
-	fmt.Println("✅ Stress test selesai.")
+	fmt.Println("❌ stress-test dinonaktifkan (butuh HTTP API).")
+	return
 }
 
 func handleAutoCommit() {
@@ -424,79 +325,8 @@ func handleAutoCommit() {
 }
 
 func handleStressAndCommit() {
-	// Usage: stress-and-commit <walletCount> <perWallet> <intervalSeconds>
-	if len(os.Args) < 5 {
-		fmt.Println("Usage: hyperlux -stress-and-commit <walletCount> <perWallet> <intervalSeconds>")
-		return
-	}
-	walletCount, _ := strconv.Atoi(os.Args[2])
-	perWallet, _ := strconv.Atoi(os.Args[3])
-	interval, _ := strconv.Atoi(os.Args[4])
-
-	// Pastikan validator & wallet validator siap
-	ensureValidatorsReady()
-
-	// Jalankan auto-commit di goroutine terpisah
-	go func() {
-		for {
-			consensus.CommitBlock()
-			ledger.SaveAllData()
-			time.Sleep(time.Duration(interval) * time.Second)
-		}
-	}()
-
-	// Jalankan stress-test di goroutine utama
-	const maxRounds = 5
-	fmt.Printf("🚀 Stress test started: %d wallet × %d TX per round, commit every %ds, for %d rounds\n",
-		walletCount, perWallet, interval, maxRounds)
-
-	for i := 0; i < maxRounds; i++ {
-		fmt.Printf("--- Round %d/%d ---\n", i+1, maxRounds)
-
-		files, err := os.ReadDir("bulk-wallets")
-		if err != nil || len(files) == 0 {
-			log.Fatal("❌ Tidak ada wallet di bulk-wallets/. Jalankan dulu wallet-bulk.")
-		}
-
-		if walletCount > len(files) {
-			walletCount = len(files)
-		}
-
-		var wg sync.WaitGroup
-		jobs := make(chan string, walletCount)
-
-		go func() {
-			for j := 0; j < walletCount; j++ {
-				jobs <- "bulk-wallets/" + files[j].Name()
-			}
-			close(jobs)
-		}()
-
-		workers := 10
-		wg.Add(workers)
-		for wID := 0; wID < workers; wID++ {
-			go func() {
-				defer wg.Done()
-				for file := range jobs {
-					w, err := wallet.LoadWallet(file)
-					if err != nil {
-						fmt.Println("❌ gagal load wallet:", file, err)
-						continue
-					}
-					for j := 0; j < perWallet; j++ {
-						rnd := make([]byte, 4)
-						rand.Read(rnd)
-						toAddr := "hlcRnd" + hex.EncodeToString(rnd)
-						tx := ledger.NewTransaction(w, toAddr, 1)
-						_ = ledger.ValidateAndAddToMempool(tx)
-					}
-				}
-			}()
-		}
-		wg.Wait()
-		time.Sleep(time.Duration(interval) * time.Second)
-	}
-	fmt.Println("✅ Stress test selesai.")
+	fmt.Println("❌ stress-and-commit dinonaktifkan (butuh HTTP API).")
+	return
 }
 
 func handleWalletBulk() {
@@ -622,83 +452,14 @@ func handleFixValidators() {
 }
 
 func handleFullTest() {
-	// Usage: full-test <walletCount> <perWallet> <intervalSeconds>
-	if len(os.Args) < 5 {
-		fmt.Println("Usage: hyperlux -full-test <walletCount> <perWallet> <intervalSeconds>")
-		return
-	}
-
-	fmt.Println("🚀 Menyiapkan dan memulai pengujian penuh...")
-
-	// 1) Sinkronisasi & siapkan validator + wallet validators di memori
-	ledger.FixValidators()            // buat/repair daftar validator & file wallet validator
-	ledger.LoadValidators()           // muat validator ke memori
-	ledger.AutoLoadValidatorWallets() // muat wallet validator (agar CommitBlock tidak gagal)
-	ledger.SaveAllData()
-	fmt.Println("✅ Validator berhasil didaftarkan dan disimpan.")
-
-	// 2) Ambil parameter
-	walletCount, _ := strconv.Atoi(os.Args[2])
-	perWallet, _ := strconv.Atoi(os.Args[3])
-	interval, _ := strconv.Atoi(os.Args[4])
-
-	// 3) Jalankan auto-commit di goroutine terpisah (tanpa InitConsensus agar tidak dobel producer)
-	go func() {
-		for {
-			consensus.CommitBlock()
-			ledger.SaveAllData()
-			time.Sleep(time.Duration(interval) * time.Second)
-		}
-	}()
-
-	// 4) Jalankan stress-test
-	const maxRounds = 5
-	fmt.Printf("🚀 Stress test started: %d wallet × %d TX per round, commit every %ds, for %d rounds\n",
-		walletCount, perWallet, interval, maxRounds)
-
-	for i := 0; i < maxRounds; i++ {
-		fmt.Printf("--- Round %d/%d ---\n", i+1, maxRounds)
-
-		files, err := os.ReadDir("bulk-wallets")
-		if err != nil || len(files) == 0 {
-			log.Fatal("❌ Tidak ada wallet di bulk-wallets/. Jalankan dulu wallet-bulk.")
-		}
-		if walletCount > len(files) {
-			walletCount = len(files)
-		}
-
-		var wg sync.WaitGroup
-		jobs := make(chan string, walletCount)
-		go func() {
-			for j := 0; j < walletCount; j++ {
-				jobs <- "bulk-wallets/" + files[j].Name()
-			}
-			close(jobs)
-		}()
-		workers := 10
-		wg.Add(workers)
-		for wID := 0; wID < workers; wID++ {
-			go func() {
-				defer wg.Done()
-				for file := range jobs {
-					w, _ := wallet.LoadWallet(file)
-					for j := 0; j < perWallet; j++ {
-						rnd := make([]byte, 4)
-						rand.Read(rnd)
-						toAddr := "hlcRnd" + hex.EncodeToString(rnd)
-						tx := ledger.NewTransaction(w, toAddr, 1)
-						_ = ledger.ValidateAndAddToMempool(tx)
-					}
-				}
-			}()
-		}
-		wg.Wait()
-		time.Sleep(time.Duration(interval) * time.Second)
-	}
-	fmt.Println("✅ Stress test selesai.")
+	fmt.Println("❌ full-test dinonaktifkan (butuh HTTP API).")
+	return
 }
 
-// ===================== VALIDATOR SECURITY COMMANDS =====================
+func handleTxBulkMulti() {
+	fmt.Println("❌ tx-bulk-multi dinonaktifkan (butuh HTTP API).")
+	return
+}
 
 func handleValidatorStatus() {
 	// Usage: validator-status <address>
