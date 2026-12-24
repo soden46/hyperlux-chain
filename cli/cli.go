@@ -28,12 +28,16 @@ func RunCLI() int {
 		return 0
 	}
 
-	if err := ledger.LoadAllData(); err != nil {
-		fmt.Println("❌ LoadAllData error:", err)
-		return 1
-	}
-
 	cmd := os.Args[1]
+
+	// Perintah tx/bulk tidak boleh membuka DB atau LoadAllData: nonce diambil dari node.
+	isTxCLI := cmd == "tx" || cmd == "tx-bulk" || cmd == "tx-bulk-random-parallel" || cmd == "tx-bulk-multi"
+	if !isTxCLI {
+		if err := ledger.LoadAllData(); err != nil {
+			fmt.Println("❌ LoadAllData error:", err)
+			return 1
+		}
+	}
 
 	switch cmd {
 	// ================= LEDGER & NODE =================
@@ -152,6 +156,11 @@ func handleStart() error {
 		return fmt.Errorf("validators.json tidak ditemukan. Jalankan fix-validators terlebih dahulu.")
 	}
 
+	// Muat semua state ke memori (node pegang lock DB eksklusif).
+	if err := ledger.LoadAllData(); err != nil {
+		return fmt.Errorf("gagal memuat state: %w", err)
+	}
+
 	// Muat satu wallet dari env HYPERLUX_WALLET
 	walletPath := os.Getenv("HYPERLUX_WALLET")
 	if walletPath == "" {
@@ -165,6 +174,7 @@ func handleStart() error {
 	fmt.Printf("✅ Proposer wallet: %s\n", w.AddressEd)
 
 	network.InitNetwork()
+	network.StartAPI() // HTTP API hanya di 127.0.0.1 untuk CLI
 	consensus.InitConsensus() // mulai block producer (proposer round-robin)
 
 	fmt.Println("✅ Node is running... (tekan Ctrl+C untuk berhenti)")
@@ -185,7 +195,7 @@ func handleTx() error {
 	to := os.Args[3]
 	amount, err := strconv.Atoi(os.Args[4])
 	if err != nil {
-		log.Fatal("❌ Jumlah transaksi tidak valid:", err)
+		return fmt.Errorf("jumlah transaksi tidak valid: %w", err)
 	}
 	walletFile := os.Args[5]
 
@@ -194,13 +204,20 @@ func handleTx() error {
 		return fmt.Errorf("gagal load wallet: %w", err)
 	}
 
-	tx := ledger.NewTransaction(w, to, amount)
-	if err := ledger.ValidateAndAddToMempool(tx); err != nil {
+	// Nonce diambil dari node via HTTP (private key tidak pernah ditransfer).
+	apiAddr := network.ApiAddrFromEnv()
+	nonce, err := network.ApiGetNonce(apiAddr, w.AddressEd)
+	if err != nil {
+		return err // node tidak jalan → gagal dengan pesan jelas, exit != 0
+	}
+
+	tx := ledger.NewTransactionWithNonce(w, to, amount, nonce)
+	hash, err := network.ApiPostTx(apiAddr, tx)
+	if err != nil {
 		return err
 	}
 
-	hash := ledger.HashTransaction(tx)
-	fmt.Println("✅ TX berhasil dikirim")
+	fmt.Println("✅ TX berhasil dikirim ke node")
 	fmt.Println("TX Hash:", hash)
 	return nil
 }
@@ -219,13 +236,25 @@ func handleTxBulk() error {
 		return fmt.Errorf("gagal load wallet: %w", err)
 	}
 
+	apiAddr := network.ApiAddrFromEnv()
+	timeout := network.CommitTimeoutFromEnv()
+
 	for i := 0; i < count; i++ {
-		tx := ledger.NewTransaction(w, to, 1)
-		if err := ledger.ValidateAndAddToMempool(tx); err != nil {
+		// Ambil nonce terbaru dari node sebelum setiap tx.
+		nonce, err := network.ApiGetNonce(apiAddr, w.AddressEd)
+		if err != nil {
+			return err
+		}
+		tx := ledger.NewTransactionWithNonce(w, to, 1, nonce)
+		if _, err := network.ApiPostTx(apiAddr, tx); err != nil {
+			return err
+		}
+		// Mempool hanya terima satu nonce pending per pengirim; tunggu commit.
+		if err := network.WaitForCommit(apiAddr, w.AddressEd, nonce, timeout); err != nil {
 			return err
 		}
 	}
-	fmt.Printf("✅ %d transaksi berhasil ditambahkan ke mempool\n", count)
+	fmt.Printf("✅ %d transaksi berhasil dikirim dan dikomit\n", count)
 	return nil
 }
 
@@ -243,34 +272,30 @@ func handleTxBulkRandomParallel() error {
 		return fmt.Errorf("gagal load wallet: %w", err)
 	}
 
-	fmt.Printf("🚀 Mulai parallel TX generator: total=%d, workers=%d\n", count, workers)
+	apiAddr := network.ApiAddrFromEnv()
+	timeout := network.CommitTimeoutFromEnv()
 
-	jobs := make(chan int, count)
-	go func() {
-		for i := 0; i < count; i++ {
-			jobs <- i
+	fmt.Printf("🚀 Mulai TX generator: total=%d, workers=%d (sequential, tunggu commit)\n", count, workers)
+
+	for i := 0; i < count; i++ {
+		nonce, err := network.ApiGetNonce(apiAddr, w.AddressEd)
+		if err != nil {
+			return err
 		}
-		close(jobs)
-	}()
-
-	var wg sync.WaitGroup
-	wg.Add(workers)
-
-	for i := 0; i < workers; i++ {
-		go func() {
-			defer wg.Done()
-			for range jobs {
-				rnd := make([]byte, 4)
-				rand.Read(rnd)
-				toAddr := "hlcRnd" + hex.EncodeToString(rnd)
-				tx := ledger.NewTransaction(w, toAddr, 1)
-				_ = ledger.ValidateAndAddToMempool(tx)
-			}
-		}()
+		rnd := make([]byte, 4)
+		rand.Read(rnd)
+		toAddr := "hlcRnd" + hex.EncodeToString(rnd)
+		tx := ledger.NewTransactionWithNonce(w, toAddr, 1, nonce)
+		if _, err := network.ApiPostTx(apiAddr, tx); err != nil {
+			return err
+		}
+		// Mempool hanya terima satu nonce pending per pengirim; tunggu commit.
+		if err := network.WaitForCommit(apiAddr, w.AddressEd, nonce, timeout); err != nil {
+			return err
+		}
 	}
-	wg.Wait()
 
-	fmt.Printf("✅ %d TX berhasil dimasukkan ke mempool secara paralel\n", count)
+	fmt.Printf("✅ %d TX berhasil dikirim dan dikomit\n", count)
 	return nil
 }
 

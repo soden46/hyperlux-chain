@@ -62,6 +62,24 @@ func GetNextNonce(addr string) int {
 	return NonceTable[addr] + 1
 }
 
+// NewTransactionWithNonce seperti NewTransaction tetapi nonce ditentukan
+// caller (digunakan CLI yang mengambil nonce dari node melalui HTTP).
+func NewTransactionWithNonce(w *wallet.Wallet, to string, amount int, nonce int) Transaction {
+	data := txSignData(w.AddressEd, to, amount, nonce)
+	sig := w.SignEd([]byte(data))
+
+	tx := Transaction{
+		From:      w.AddressEd,
+		To:        to,
+		Amount:    amount,
+		Nonce:     nonce,
+		Signature: hex.EncodeToString(sig),
+		PubKey:    hex.EncodeToString(w.PubEd),
+	}
+	tx.Fee = CalculateFee(tx)
+	return tx
+}
+
 // ===================== Mempool Ingest =====================
 
 func ValidateAndAddToMempool(tx Transaction) error {
