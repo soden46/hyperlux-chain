@@ -46,7 +46,7 @@ type txAcceptedResponse struct {
 
 // ApiAddrFromEnv mengembalikan alamat HTTP API node (host:port) dari env.
 func ApiAddrFromEnv() string {
-	if a := os.Getenv("HYPERLUX_API_ADDR"); a != "" {
+	if a := strings.TrimSpace(os.Getenv("HYPERLUX_API_ADDR")); a != "" {
 		return a
 	}
 	return net.JoinHostPort(apiHost, defaultAPIPort)
@@ -54,7 +54,7 @@ func ApiAddrFromEnv() string {
 
 // apiBindAddr mengembalikan alamat binding HTTP API node (hanya 127.0.0.1).
 func apiBindAddr() string {
-	port := os.Getenv("HYPERLUX_API_PORT")
+	port := strings.TrimSpace(os.Getenv("HYPERLUX_API_PORT"))
 	if port == "" {
 		port = defaultAPIPort
 	}
