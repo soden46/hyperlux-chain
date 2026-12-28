@@ -40,6 +40,23 @@ Proposal dan vote memuat dan ikut di-sign:
 Signature mencakup seluruh field di atas. Hash `nil` adalah nilai sah untuk
 prevote/precommit saat validator tidak mendukung proposal manapun.
 
+Aturan Tendermint (inti):
+
+1. Proposal berisi `validRound` (`-1` jika blok baru) dan ikut di-sign.
+2. Proposer: jika `validValue` ada, usulkan ulang itu dengan `validRound`-nya;
+   jika tidak, buat blok baru.
+3. Prevote untuk blok `v` hanya jika `v` valid dan salah satu:
+   a. `validRound = -1` dan (`lockedRound = -1` atau `lockedValue = v`)
+   b. `0 <= validRound < round`, ada lebih dari 2/3 prevote untuk `v` di
+      `validRound`, dan (`lockedRound <= validRound` atau `lockedValue = v`)
+   Selain itu prevote `nil`.
+4. Lebih dari 2/3 prevote untuk `v` di round sekarang: set
+   `validValue`/`validRound`. Jika masih di fase prevote, set
+   `lockedValue`/`lockedRound` lalu precommit `v`.
+5. Lebih dari 2/3 prevote `nil`, atau timeout prevote: precommit `nil`.
+6. Lebih dari 2/3 precommit untuk `v` (round mana pun di height itu): commit.
+7. Quorum artinya LEBIH dari 2/3.
+
 ## 3. Persistensi dan crash recovery
 
 Sebelum vote dikirim, validator menulis ke disk dengan sinkronisasi:
@@ -67,8 +84,8 @@ Pemulihan setelah crash:
 
 ## 5. Commit certificate dan sync
 
-- Commit membutuhkan quorum precommit 2/3+.
-- Commit certificate (kumpulan precommit 2/3+) disimpan bersama blok.
+- Commit membutuhkan lebih dari 2/3 precommit.
+- Commit certificate (kumpulan precommit lebih dari 2/3) disimpan bersama blok.
 - Node yang tertinggal meminta blok beserta commit certificate, memvalidasi
   hash, signature proposer, dan quorum precommit, lalu menerapkan blok
   berurutan dengan `ApplyBlock`.
@@ -122,5 +139,3 @@ Diganti/ditambah:
 
 Setiap langkah harus lulus `go vet`, `go test -race`, dan
 `go build -tags p2p` sebelum merge.
-EOF
-echo written
