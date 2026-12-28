@@ -250,6 +250,7 @@ var (
 	proposalMu     sync.Mutex
 	proposals      = map[int]proposalRecord{}
 	votesRecv      = map[int]map[string]ledger.Vote{}
+	votesBuffer    = map[int]map[string]ledger.Vote{}
 	appliedHeights = map[int]bool{}
 )
 
@@ -287,6 +288,7 @@ func ProposalMuResetForTest() {
 	proposalMu.Lock()
 	proposals = map[int]proposalRecord{}
 	votesRecv = map[int]map[string]ledger.Vote{}
+	votesBuffer = map[int]map[string]ledger.Vote{}
 	appliedHeights = map[int]bool{}
 	proposalMu.Unlock()
 }
@@ -294,6 +296,7 @@ func ProposalMuResetForTest() {
 func VotesRecvResetForTest() {
 	proposalMu.Lock()
 	votesRecv = map[int]map[string]ledger.Vote{}
+	votesBuffer = map[int]map[string]ledger.Vote{}
 	proposalMu.Unlock()
 }
 
@@ -309,6 +312,40 @@ func nodeWallet() *wallet.Wallet {
 		return w
 	}
 	return nil
+}
+
+// processBufferedVotes moves buffered votes for height into votesRecv when
+// their hash matches the stored proposal, then attempts finalization.
+func processBufferedVotes(height int) {
+	proposalMu.Lock()
+	rec, ok := proposals[height]
+	if !ok {
+		proposalMu.Unlock()
+		return
+	}
+	if votesRecv[height] == nil {
+		votesRecv[height] = map[string]ledger.Vote{}
+	}
+	if buf, ok := votesBuffer[height]; ok {
+		for addr, v := range buf {
+			if _, exists := votesRecv[height][addr]; exists {
+				continue
+			}
+			if !isValidatorAddr(v.ValidatorAddr) {
+				continue
+			}
+			if !ledger.VerifyVote(v) {
+				continue
+			}
+			if v.Height != rec.height || v.Hash != rec.hash {
+				continue
+			}
+			votesRecv[height][addr] = v
+		}
+		delete(votesBuffer, height)
+	}
+	proposalMu.Unlock()
+	_ = TryFinalize(height)
 }
 
 // HandleProposal processes a block proposal from a peer.
@@ -362,6 +399,8 @@ func HandleProposal(block ledger.Block, w *wallet.Wallet) (ledger.Vote, error) {
 	}
 	votesRecv[block.Index][w.AddressEd] = vote
 	proposalMu.Unlock()
+
+	processBufferedVotes(block.Index)
 
 	return vote, nil
 }
@@ -421,6 +460,7 @@ func TryFinalize(height int) error {
 	proposalMu.Lock()
 	delete(proposals, height)
 	delete(votesRecv, height)
+	delete(votesBuffer, height)
 	proposalMu.Unlock()
 	ledger.RemoveCommittedFromMempool(blockToApply.Transactions)
 	fmt.Printf("✅ Block %d applied via quorum cert (%d/%d YES)\n", blockToApply.Index, yesCount, n)
@@ -437,8 +477,26 @@ func HandleVote(vote ledger.Vote) error {
 	proposalMu.Lock()
 	rec, ok := proposals[vote.Height]
 	if !ok {
+		// Buffer early votes for the next height only.
+		if vote.Height != len(ledger.Blockchain) {
+			proposalMu.Unlock()
+			return fmt.Errorf("no proposal for height %d", vote.Height)
+		}
+		if !isValidatorAddr(vote.ValidatorAddr) {
+			proposalMu.Unlock()
+			return fmt.Errorf("validator %s not in registry", vote.ValidatorAddr)
+		}
+		if !ledger.VerifyVote(vote) {
+			proposalMu.Unlock()
+			return fmt.Errorf("invalid vote signature")
+		}
+		if votesBuffer[vote.Height] == nil {
+			votesBuffer[vote.Height] = map[string]ledger.Vote{}
+		}
+		// One vote per validator per height.
+		votesBuffer[vote.Height][vote.ValidatorAddr] = vote
 		proposalMu.Unlock()
-		return fmt.Errorf("no proposal for height %d", vote.Height)
+		return nil
 	}
 
 	if !isValidatorAddr(vote.ValidatorAddr) {
