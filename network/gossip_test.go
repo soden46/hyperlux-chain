@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -505,4 +506,32 @@ func TestHandleVote_BufferedNonValidatorRejected(t *testing.T) {
 	if got := len(ledger.Blockchain); got != chainBefore {
 		t.Fatalf("non-validator tidak boleh dihitung, chain berubah: before=%d after=%d", chainBefore, got)
 	}
+}
+
+// ================== TEST: HandleVote race dengan ApplyBlock ==================
+
+func TestHandleVote_ConcurrentWithApplyBlock(t *testing.T) {
+	wallets := setupGossipTest(t, 1)
+	w := wallets[0]
+
+	last := ledger.Blockchain[len(ledger.Blockchain)-1]
+	block := makeGossipBlock(t, w, w.AddressEd, 1, last.Hash)
+	vote := makeGossipVote(t, w, 1, block.Hash, true)
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+
+	go func() {
+		defer wg.Done()
+		_ = ledger.ApplyBlock(block)
+	}()
+
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 1000; i++ {
+			_ = HandleVote(vote)
+		}
+	}()
+
+	wg.Wait()
 }

@@ -474,11 +474,17 @@ func TryFinalize(height int) error {
 // happen ONLY after ApplyBlock succeeds, so a failed apply leaves the
 // height open for reprocessing.
 func HandleVote(vote ledger.Vote) error {
+	// Baca tinggi chain di bawah ChainMu terlebih dahulu, sebelum
+	// proposalMu, untuk menghindari data race dan urutan lock yang salah.
+	ledger.ChainMu.Lock()
+	nextHeight := len(ledger.Blockchain)
+	ledger.ChainMu.Unlock()
+
 	proposalMu.Lock()
 	rec, ok := proposals[vote.Height]
 	if !ok {
 		// Buffer early votes for the next height only.
-		if vote.Height != len(ledger.Blockchain) {
+		if vote.Height != nextHeight {
 			proposalMu.Unlock()
 			return fmt.Errorf("no proposal for height %d", vote.Height)
 		}
