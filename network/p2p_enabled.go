@@ -7,12 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
+	"strings"
 
 	libp2p "github.com/libp2p/go-libp2p"
 	pubsub "github.com/libp2p/go-libp2p-pubsub"
 	host "github.com/libp2p/go-libp2p/core/host"
 	peer "github.com/libp2p/go-libp2p/core/peer"
-	quic "github.com/libp2p/go-libp2p/p2p/transport/quic"
 	ma "github.com/multiformats/go-multiaddr"
 
 	"github.com/soden46/hyperlux-chain/ledger"
@@ -43,9 +44,11 @@ const (
 )
 
 func StartP2P(bootstrap []string) error {
-	h, err := libp2p.New(
-		libp2p.Transport(quic.NewTransport),
-	)
+	opts := []libp2p.Option{}
+	if listen := strings.TrimSpace(os.Getenv("HYPERLUX_P2P_LISTEN")); listen != "" {
+		opts = append(opts, libp2p.ListenAddrStrings(listen))
+	}
+	h, err := libp2p.New(opts...)
 	if err != nil {
 		return err
 	}

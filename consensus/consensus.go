@@ -27,7 +27,10 @@ var (
 func InitConsensus() {
 	fmt.Println("⚡ Consensus engine initialized")
 
-	ledger.LoadValidators()
+	if err := ledger.LoadValidators(); err != nil {
+		fmt.Println("❌ LoadValidators error:", err)
+		return
+	}
 	if len(ledger.Validators) == 0 {
 		fmt.Println("⚠️ Tidak ada validator terdaftar (validators.json wajib ada)")
 	} else {
@@ -90,6 +93,9 @@ func CommitBlock() {
 		return // bukan giliran node ini untuk proposen
 	}
 
+	// Bersihkan mempool dari tx rusak/duplikat sebelum mengambil snapshot.
+	ledger.PruneMempool()
+
 	// Ambil snapshot mempool TANPA mengubah state
 	snap := ledger.MempoolSnapshot()
 	if len(snap) == 0 {
@@ -106,6 +112,11 @@ func CommitBlock() {
 	if err != nil {
 		fmt.Printf("❌ HandleProposal: %v\n", err)
 		return
+	}
+
+	// Hitung quorum (termasuk vote sendiri) setelah proposal tercatat.
+	if err := network.TryFinalize(block.Index); err != nil {
+		fmt.Printf("⚠️ TryFinalize: %v\n", err)
 	}
 
 	// Siarkan proposal dan vote ke jaringan

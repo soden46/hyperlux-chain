@@ -13,6 +13,17 @@ import (
 	"github.com/soden46/hyperlux-chain/wallet"
 )
 
+// ChainID adalah identitas jaringan yang dimasukkan ke data yang di-sign
+// untuk transaksi, vote, dan hash blok agar tanda tangan tidak berlaku
+// lintas chain yang berbeda.
+const ChainID = "hyperlux-1"
+
+// txSignData membentuk payload yang di-sign untuk transaksi (satu fungsi
+// untuk sign dan verify).
+func txSignData(from, to string, amount, nonce int) string {
+	return fmt.Sprintf("%s|%s|%d|%d|%s", from, to, amount, nonce, ChainID)
+}
+
 // ===================== Data Types =====================
 
 type Transaction struct {
@@ -30,7 +41,7 @@ type Transaction struct {
 func NewTransaction(w *wallet.Wallet, to string, amount int) Transaction {
 	nonce := GetNextNonce(w.AddressEd)
 
-	data := fmt.Sprintf("%s|%s|%d|%d", w.AddressEd, to, amount, nonce)
+	data := txSignData(w.AddressEd, to, amount, nonce)
 	sig := w.SignEd([]byte(data))
 
 	tx := Transaction{
@@ -51,32 +62,124 @@ func GetNextNonce(addr string) int {
 	return NonceTable[addr] + 1
 }
 
+// NewTransactionWithNonce seperti NewTransaction tetapi nonce ditentukan
+// caller (digunakan CLI yang mengambil nonce dari node melalui HTTP).
+func NewTransactionWithNonce(w *wallet.Wallet, to string, amount int, nonce int) Transaction {
+	data := txSignData(w.AddressEd, to, amount, nonce)
+	sig := w.SignEd([]byte(data))
+
+	tx := Transaction{
+		From:      w.AddressEd,
+		To:        to,
+		Amount:    amount,
+		Nonce:     nonce,
+		Signature: hex.EncodeToString(sig),
+		PubKey:    hex.EncodeToString(w.PubEd),
+	}
+	tx.Fee = CalculateFee(tx)
+	return tx
+}
+
 // ===================== Mempool Ingest =====================
 
 func ValidateAndAddToMempool(tx Transaction) error {
-	// quick snapshot
-	NonceTableMu.RLock()
-	expected := NonceTable[tx.From] + 1
-	NonceTableMu.RUnlock()
+	// Semua cek dan append dilakukan di bawah MempoolMu.Lock yang sama
+	// agar cek pending nonce dan append bersifat atomic (tidak ada race).
+	MempoolMu.Lock()
+	defer MempoolMu.Unlock()
 
+	// Cek nonce pending: From + Nonce yang sudah ada di mempool ditolak.
+	for _, pending := range Mempool {
+		if pending.From == tx.From && pending.Nonce == tx.Nonce {
+			return fmt.Errorf("❌ nonce %d untuk %s sudah pending di mempool", tx.Nonce, tx.From)
+		}
+	}
+
+	// Cek saldo (BalanceMu sebelum NonceTableMu, sama urutan dengan ApplyBlock).
 	BalanceMu.RLock()
 	balance := Balances[tx.From]
 	BalanceMu.RUnlock()
 
-	if tx.Nonce != expected {
-		return fmt.Errorf("❌ invalid nonce (expected %d, got %d)", expected, tx.Nonce)
-	}
 	if balance < tx.Amount+tx.Fee {
 		return fmt.Errorf("❌ insufficient balance")
 	}
+
+	// Cek nonce berurutan terhadap NonceTable.
+	NonceTableMu.RLock()
+	expected := NonceTable[tx.From] + 1
+	NonceTableMu.RUnlock()
+
+	if tx.Nonce != expected {
+		return fmt.Errorf("❌ invalid nonce (expected %d, got %d)", expected, tx.Nonce)
+	}
+
 	if !VerifyTransaction(tx) {
 		return fmt.Errorf("❌ invalid signature")
 	}
 
-	MempoolMu.Lock()
 	Mempool = append(Mempool, tx)
-	MempoolMu.Unlock()
 	return nil
+}
+
+// PruneMempool membuang tx duplikat, nonce basi/loncat, saldo kurang,
+// atau signature salah dari mempool. Tidak mengubah Balances/NonceTable.
+// Maksimal satu tx per From+Nonce tetap bertahan; penandaan "sudah ada"
+// hanya dilakukan setelah tx lolos semua validasi.
+func PruneMempool() {
+	MempoolMu.Lock()
+	defer MempoolMu.Unlock()
+
+	if len(Mempool) == 0 {
+		return
+	}
+
+	seenHash := make(map[string]struct{}, len(Mempool))
+	seenNonce := make(map[string]struct{}, len(Mempool)) // key: "from|nonce"
+	filtered := Mempool[:0]
+
+	for _, tx := range Mempool {
+		h := HashTransaction(tx)
+
+		// Duplikat berdasarkan hash transaksi
+		if _, ok := seenHash[h]; ok {
+			continue
+		}
+		seenHash[h] = struct{}{}
+
+		// Maksimal satu tx per From+Nonce (cek sebelum validasi lebih lanjut)
+		nonceKey := tx.From + "|" + fmt.Sprintf("%d", tx.Nonce)
+		if _, ok := seenNonce[nonceKey]; ok {
+			continue
+		}
+
+		// Saldo kurang (BalanceMu sebelum NonceTableMu, sama urutan dengan ApplyBlock)
+		BalanceMu.RLock()
+		balance := Balances[tx.From]
+		BalanceMu.RUnlock()
+		if balance < tx.Amount+tx.Fee {
+			continue
+		}
+
+		// Nonce basi/loncat terhadap NonceTable
+		NonceTableMu.RLock()
+		expected := NonceTable[tx.From] + 1
+		NonceTableMu.RUnlock()
+		if tx.Nonce != expected {
+			continue
+		}
+
+		// Signature salah
+		if !VerifyTransaction(tx) {
+			continue
+		}
+
+		// Tandai "sudah ada" hanya setelah tx lolos semua validasi
+		seenNonce[nonceKey] = struct{}{}
+
+		filtered = append(filtered, tx)
+	}
+
+	Mempool = filtered
 }
 
 // ===================== Mempool Helpers =====================
@@ -265,12 +368,11 @@ func VerifyTransaction(tx Transaction) bool {
 		return false
 	}
 
-	if tx.From != "hlcEd"+hex.EncodeToString(pubBytes[:4]) {
+	if tx.From != wallet.AddressFromPubEd(ed25519.PublicKey(pubBytes)) {
 		return false
 	}
 
-	data := fmt.Sprintf("%s|%s|%d|%d", tx.From, tx.To, tx.Amount, tx.Nonce)
-	return ed25519.Verify(ed25519.PublicKey(pubBytes), []byte(data), sigBytes)
+	return ed25519.Verify(ed25519.PublicKey(pubBytes), []byte(txSignData(tx.From, tx.To, tx.Amount, tx.Nonce)), sigBytes)
 }
 
 func EncodeTransaction(tx Transaction) []byte {

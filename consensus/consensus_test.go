@@ -216,3 +216,36 @@ func findWalletByAddr(wallets []*wallet.Wallet, addr string) *wallet.Wallet {
 	}
 	return nil
 }
+
+// ================== TEST: 1 validator end-to-end ==================
+
+func TestCommitBlock_OneValidatorAppliesTx(t *testing.T) {
+	wallets := setupConsensusTest(t, 1)
+	proposer := wallets[0]
+
+	// Pastikan tx masuk mempool dengan nonce berikutnya.
+	tx := ledger.NewTransaction(proposer, wallets[0].AddressEd, 100)
+	if err := ledger.ValidateAndAddToMempool(tx); err != nil {
+		t.Fatalf("ValidateAndAddToMempool: %v", err)
+	}
+	if ledger.GetMempoolSize() != 1 {
+		t.Fatalf("mempool harus 1 tx, got %d", ledger.GetMempoolSize())
+	}
+
+	// Set proposer wallet seperti saat InitConsensus (HYPERLUX_WALLET).
+	proposerWallet = proposer
+	beforeHeight := len(ledger.Blockchain)
+	beforeNonce := ledger.NonceTable[proposer.AddressEd]
+
+	CommitBlock()
+
+	if got := len(ledger.Blockchain); got != beforeHeight+1 {
+		t.Fatalf("tinggi chain harus bertambah 1: before=%d after=%d", beforeHeight, got)
+	}
+	if got := ledger.NonceTable[proposer.AddressEd]; got != beforeNonce+1 {
+		t.Fatalf("nonce harus naik 1: before=%d after=%d", beforeNonce, got)
+	}
+	if got := ledger.GetMempoolSize(); got != 0 {
+		t.Fatalf("mempool harus kosong setelah commit, got %d", got)
+	}
+}

@@ -3,6 +3,7 @@ package wallet
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -135,11 +136,18 @@ func LoadKeystore(filename, password string) (*Wallet, error) {
 		addrSec = "hlcSec" + hex.EncodeToString(h[:4])
 	}
 
+	// Hitung Ed25519 address dari public key dan verifikasi kecocokan.
+	pubEd := privEd[32:] // Ed25519: pubKey = last 32 bytes
+	computedEd := AddressFromPubEd(ed25519.PublicKey(pubEd))
+	if ks.AddressEd != "" && ks.AddressEd != computedEd {
+		return nil, fmt.Errorf("address_ed %s tidak cocok dengan public key (harus %s)", ks.AddressEd, computedEd)
+	}
+
 	// reconstruct wallet dengan dua keypair
 	return &Wallet{
-		AddressEd:  ks.AddressEd,
+		AddressEd:  computedEd,
 		PrivEd:     privEd,
-		PubEd:      privEd[32:], // Ed25519: pubKey = last 32 bytes
+		PubEd:      pubEd,
 		AddressSec: addrSec,
 		PrivSec:    privSec,
 		PubSec:     pubSec,

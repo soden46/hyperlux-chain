@@ -2,6 +2,7 @@ package ledger
 
 import (
 	"encoding/hex"
+	"os"
 	"testing"
 
 	"github.com/soden46/hyperlux-chain/wallet"
@@ -177,5 +178,64 @@ func TestValidateBlock_InsufficientBalanceRejected(t *testing.T) {
 	block := buildSignedBlock(t, proposer, []Transaction{tx}, 1, Blockchain[0].Hash)
 	if ValidateBlock(block) {
 		t.Fatal("saldo tidak cukup harus ditolak")
+	}
+}
+
+// ===================== InitLedger uses GenesisBlock =====================
+
+func TestInitLedger_UsesGenesisBlock(t *testing.T) {
+	t.Chdir(t.TempDir()) // isolasi DB dari repo
+	resetBlockState()
+	VotedAtHeight = map[int]map[string]bool{}
+	Blockchain = []Block{} // kosongkan untuk memicu pembuatan genesis
+
+	t.Cleanup(func() {
+		dbMu.Lock()
+		_ = db.Close()
+		db = nil
+		dbMu.Unlock()
+		os.RemoveAll("hyperlux_db")
+	})
+
+	_ = InitLedger()
+
+	if len(Blockchain) != 1 {
+		t.Fatalf("blockchain harus berisi 1 genesis block, isi=%d", len(Blockchain))
+	}
+	g := Blockchain[0]
+	expected := GenesisBlock()
+	if g.Hash != expected.Hash {
+		t.Fatal("block[0] harus sama dengan GenesisBlock()")
+	}
+	if g.Index != 0 {
+		t.Fatal("genesis index harus 0")
+	}
+	if g.PrevHash != "0" {
+		t.Fatal("genesis prevHash harus '0'")
+	}
+}
+
+// TestInitLedger_Idempotent memastikan memanggil InitLedberg dua kali
+// tidak menambah genesis ganda.
+func TestInitLedger_Idempotent(t *testing.T) {
+	t.Chdir(t.TempDir()) // isolasi DB dari repo
+	resetBlockState()
+	VotedAtHeight = map[int]map[string]bool{}
+	Blockchain = []Block{}
+
+	t.Cleanup(func() {
+		dbMu.Lock()
+		_ = db.Close()
+		db = nil
+		dbMu.Unlock()
+		os.RemoveAll("hyperlux_db")
+	})
+
+	_ = InitLedger()
+	firstLen := len(Blockchain)
+
+	_ = InitLedger()
+	if len(Blockchain) != firstLen {
+		t.Fatalf("InitLedger dipanggil dua kali tidak boleh menambah genesis, awal=%d akhir=%d", firstLen, len(Blockchain))
 	}
 }

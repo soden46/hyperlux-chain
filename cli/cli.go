@@ -10,7 +10,6 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
@@ -20,32 +19,54 @@ import (
 	"github.com/soden46/hyperlux-chain/wallet"
 )
 
-// RunCLI adalah fungsi utama untuk menjalankan antarmuka baris perintah
-func RunCLI() {
+// RunCLI adalah fungsi utama untuk menjalankan antarmuka baris perintah.
+// Mengembalikan exit code (0 = sukses, 1 = error muat data).
+func RunCLI() int {
 	if len(os.Args) < 2 {
 		printUsage()
-		return
+		return 0
 	}
 
-	// Muat semua data ke memori sekali di awal
-	ledger.LoadAllData()
-
 	cmd := os.Args[1]
+
+	// Perintah tx/bulk tidak boleh membuka DB atau LoadAllData: nonce diambil dari node.
+	isTxCLI := cmd == "tx" || cmd == "tx-bulk" || cmd == "tx-bulk-random-parallel" || cmd == "tx-bulk-multi"
+	if !isTxCLI {
+		if err := ledger.LoadAllData(); err != nil {
+			fmt.Println("❌ LoadAllData error:", err)
+			return 1
+		}
+	}
 
 	switch cmd {
 	// ================= LEDGER & NODE =================
 	case "init":
-		handleInit()
+		if err := handleInit(); err != nil {
+			fmt.Println("❌ InitLedger error:", err)
+			return 1
+		}
 	case "start":
-		handleStart()
+		if err := handleStart(); err != nil {
+			fmt.Println("❌", err)
+			return 1
+		}
 
 	// ================= TRANSAKSI =================
 	case "tx":
-		handleTx()
+		if err := handleTx(); err != nil {
+			fmt.Println("❌", err)
+			return 1
+		}
 	case "tx-bulk":
-		handleTxBulk()
+		if err := handleTxBulk(); err != nil {
+			fmt.Println("❌", err)
+			return 1
+		}
 	case "tx-bulk-random-parallel":
-		handleTxBulkRandomParallel()
+		if err := handleTxBulkRandomParallel(); err != nil {
+			fmt.Println("❌", err)
+			return 1
+		}
 	case "tx-bulk-multi":
 		handleTxBulkMulti()
 
@@ -85,6 +106,7 @@ func RunCLI() {
 		fmt.Println("Unknown command:", cmd)
 		printUsage()
 	}
+	return 0
 }
 
 // ================= FUNGSI UTILITY =================
@@ -116,34 +138,44 @@ func printUsage() {
 
 // Pastikan validator & wallet validator tersedia di memori (tanpa start consensus producer)
 func ensureValidatorsReady() {
-	ledger.LoadValidators()
+	if err := ledger.LoadValidators(); err != nil {
+		fmt.Println("❌ LoadValidators error:", err)
+		return
+	}
 	ledger.AutoLoadValidatorWallets()
 }
 
-// ================= HANDLERS UNTUK SETIAP PERINTAH =================
-func handleInit() {
-	ledger.InitLedger()
+func handleInit() error {
+	return ledger.InitLedger()
 }
 
-func handleStart() {
+func handleStart() error {
 	// validators.json wajib sudah ada; jangan generate otomatis
 	if _, err := os.Stat("validators.json"); err != nil {
-		log.Fatalf("❌ validators.json tidak ditemukan. Jalankan fix-validators terlebih dahulu.")
+		return fmt.Errorf("validators.json tidak ditemukan. Jalankan fix-validators terlebih dahulu.")
+	}
+
+	// Muat semua state ke memori (node pegang lock DB eksklusif).
+	if err := ledger.LoadAllData(); err != nil {
+		return fmt.Errorf("gagal memuat state: %w", err)
 	}
 
 	// Muat satu wallet dari env HYPERLUX_WALLET
 	walletPath := os.Getenv("HYPERLUX_WALLET")
 	if walletPath == "" {
-		log.Fatal("❌ HYPERLUX_WALLET tidak di-set")
+		return fmt.Errorf("HYPERLUX_WALLET tidak di-set")
 	}
 	w, err := wallet.LoadWallet(walletPath)
 	if err != nil {
-		log.Fatalf("❌ Gagal load HYPERLUX_WALLET %s: %v", walletPath, err)
+		return fmt.Errorf("gagal load HYPERLUX_WALLET %s: %w", walletPath, err)
 	}
 	ledger.ValidatorWallets[w.AddressEd] = w
 	fmt.Printf("✅ Proposer wallet: %s\n", w.AddressEd)
 
 	network.InitNetwork()
+	if err := network.StartAPI(); err != nil {
+		return fmt.Errorf("gagal start HTTP API: %w", err)
+	}
 	consensus.InitConsensus() // mulai block producer (proposer round-robin)
 
 	fmt.Println("✅ Node is running... (tekan Ctrl+C untuk berhenti)")
@@ -153,39 +185,48 @@ func handleStart() {
 	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
 	<-sigCh
 	fmt.Println("🛑 Node berhenti.")
+	return nil
 }
 
-func handleTx() {
+func handleTx() error {
 	if len(os.Args) < 6 || os.Args[2] != "send" {
 		fmt.Println("Usage: hyperlux -tx send <to> <amount> <walletfile>")
-		return
+		return nil
 	}
 	to := os.Args[3]
 	amount, err := strconv.Atoi(os.Args[4])
 	if err != nil {
-		log.Fatal("❌ Jumlah transaksi tidak valid:", err)
+		return fmt.Errorf("jumlah transaksi tidak valid: %w", err)
 	}
 	walletFile := os.Args[5]
 
 	w, err := wallet.LoadWallet(walletFile)
 	if err != nil {
-		log.Fatal("❌ Gagal load wallet:", err)
+		return fmt.Errorf("gagal load wallet: %w", err)
 	}
 
-	tx := ledger.NewTransaction(w, to, amount)
-	if err := ledger.ValidateAndAddToMempool(tx); err != nil {
-		log.Fatal("❌", err)
+	// Nonce diambil dari node via HTTP (private key tidak pernah ditransfer).
+	apiAddr := network.ApiAddrFromEnv()
+	nonce, err := network.ApiGetNonce(apiAddr, w.AddressEd)
+	if err != nil {
+		return err // node tidak jalan → gagal dengan pesan jelas, exit != 0
 	}
 
-	hash := ledger.HashTransaction(tx)
-	fmt.Println("✅ TX berhasil dikirim")
+	tx := ledger.NewTransactionWithNonce(w, to, amount, nonce)
+	hash, err := network.ApiPostTx(apiAddr, tx)
+	if err != nil {
+		return err
+	}
+
+	fmt.Println("✅ TX berhasil dikirim ke node")
 	fmt.Println("TX Hash:", hash)
+	return nil
 }
 
-func handleTxBulk() {
+func handleTxBulk() error {
 	if len(os.Args) < 5 {
 		fmt.Println("Usage: hyperlux -tx-bulk <count> <to> <walletfile>")
-		return
+		return nil
 	}
 	count, _ := strconv.Atoi(os.Args[2])
 	to := os.Args[3]
@@ -193,22 +234,35 @@ func handleTxBulk() {
 
 	w, err := wallet.LoadWallet(walletFile)
 	if err != nil {
-		log.Fatal("❌ Gagal load wallet:", err)
+		return fmt.Errorf("gagal load wallet: %w", err)
 	}
+
+	apiAddr := network.ApiAddrFromEnv()
+	timeout := network.CommitTimeoutFromEnv()
 
 	for i := 0; i < count; i++ {
-		tx := ledger.NewTransaction(w, to, 1)
-		if err := ledger.ValidateAndAddToMempool(tx); err != nil {
-			log.Fatal("❌", err)
+		// Ambil nonce terbaru dari node sebelum setiap tx.
+		nonce, err := network.ApiGetNonce(apiAddr, w.AddressEd)
+		if err != nil {
+			return err
+		}
+		tx := ledger.NewTransactionWithNonce(w, to, 1, nonce)
+		if _, err := network.ApiPostTx(apiAddr, tx); err != nil {
+			return err
+		}
+		// Mempool hanya terima satu nonce pending per pengirim; tunggu commit.
+		if err := network.WaitForCommit(apiAddr, w.AddressEd, nonce, timeout); err != nil {
+			return err
 		}
 	}
-	fmt.Printf("✅ %d transaksi berhasil ditambahkan ke mempool\n", count)
+	fmt.Printf("✅ %d transaksi berhasil dikirim dan dikomit\n", count)
+	return nil
 }
 
-func handleTxBulkRandomParallel() {
+func handleTxBulkRandomParallel() error {
 	if len(os.Args) < 5 {
 		fmt.Println("Usage: hyperlux -tx-bulk-random-parallel <count> <walletfile> <workers>")
-		return
+		return nil
 	}
 	count, _ := strconv.Atoi(os.Args[2])
 	walletFile := os.Args[3]
@@ -216,140 +270,39 @@ func handleTxBulkRandomParallel() {
 
 	w, err := wallet.LoadWallet(walletFile)
 	if err != nil {
-		log.Fatal("❌ Gagal load wallet:", err)
+		return fmt.Errorf("gagal load wallet: %w", err)
 	}
 
-	fmt.Printf("🚀 Mulai parallel TX generator: total=%d, workers=%d\n", count, workers)
+	apiAddr := network.ApiAddrFromEnv()
+	timeout := network.CommitTimeoutFromEnv()
 
-	jobs := make(chan int, count)
-	go func() {
-		for i := 0; i < count; i++ {
-			jobs <- i
+	fmt.Printf("🚀 Mulai TX generator: total=%d, workers=%d (sequential, tunggu commit)\n", count, workers)
+
+	for i := 0; i < count; i++ {
+		nonce, err := network.ApiGetNonce(apiAddr, w.AddressEd)
+		if err != nil {
+			return err
 		}
-		close(jobs)
-	}()
-
-	var wg sync.WaitGroup
-	wg.Add(workers)
-
-	for i := 0; i < workers; i++ {
-		go func() {
-			defer wg.Done()
-			for range jobs {
-				rnd := make([]byte, 4)
-				rand.Read(rnd)
-				toAddr := "hlcRnd" + hex.EncodeToString(rnd)
-				tx := ledger.NewTransaction(w, toAddr, 1)
-				_ = ledger.ValidateAndAddToMempool(tx)
-			}
-		}()
-	}
-	wg.Wait()
-
-	fmt.Printf("✅ %d TX berhasil dimasukkan ke mempool secara paralel\n", count)
-}
-
-func handleTxBulkMulti() {
-	if len(os.Args) < 4 {
-		fmt.Println("Usage: hyperlux -tx-bulk-multi <walletCount> <perWallet>")
-		return
-	}
-	walletCount, _ := strconv.Atoi(os.Args[2])
-	perWallet, _ := strconv.Atoi(os.Args[3])
-
-	files, _ := os.ReadDir("bulk-wallets")
-	if len(files) < walletCount {
-		log.Fatalf("❌ Hanya ada %d wallet di bulk-wallets, butuh %d\n", len(files), walletCount)
+		rnd := make([]byte, 4)
+		rand.Read(rnd)
+		toAddr := "hlcRnd" + hex.EncodeToString(rnd)
+		tx := ledger.NewTransactionWithNonce(w, toAddr, 1, nonce)
+		if _, err := network.ApiPostTx(apiAddr, tx); err != nil {
+			return err
+		}
+		// Mempool hanya terima satu nonce pending per pengirim; tunggu commit.
+		if err := network.WaitForCommit(apiAddr, w.AddressEd, nonce, timeout); err != nil {
+			return err
+		}
 	}
 
-	var wg sync.WaitGroup
-	wg.Add(walletCount)
-
-	for i := 0; i < walletCount; i++ {
-		go func(id int) {
-			defer wg.Done()
-			w, _ := wallet.LoadWallet("bulk-wallets/" + files[id].Name())
-			for j := 0; j < perWallet; j++ {
-				rnd := make([]byte, 4)
-				rand.Read(rnd)
-				toAddr := "hlcRnd" + hex.EncodeToString(rnd)
-				tx := ledger.NewTransaction(w, toAddr, 1)
-				_ = ledger.ValidateAndAddToMempool(tx)
-			}
-		}(i)
-	}
-	wg.Wait()
-
-	fmt.Printf("🚀 Mulai spam: %d wallet × %d TX = %d total TX\n", walletCount, perWallet, walletCount*perWallet)
+	fmt.Printf("✅ %d TX berhasil dikirim dan dikomit\n", count)
+	return nil
 }
 
 func handleStressTest() {
-	// Usage: stress-test <walletCount> <perWallet> <rounds> <intervalSeconds>
-	if len(os.Args) < 6 {
-		fmt.Println("Usage: hyperlux -stress-test <walletCount> <perWallet> <rounds> <intervalSeconds>")
-		return
-	}
-	walletCount, _ := strconv.Atoi(os.Args[2])
-	perWallet, _ := strconv.Atoi(os.Args[3])
-	maxRounds, _ := strconv.Atoi(os.Args[4])
-	interval, _ := strconv.Atoi(os.Args[5])
-
-	// Pastikan validator & wallet validator siap
-	ensureValidatorsReady()
-
-	fmt.Printf("🚀 Stress test started: %d wallet × %d TX per round, commit every %ds, for %d rounds\n",
-		walletCount, perWallet, interval, maxRounds)
-
-	for i := 0; i < maxRounds; i++ {
-		fmt.Printf("--- Round %d/%d ---\n", i+1, maxRounds)
-
-		files, err := os.ReadDir("bulk-wallets")
-		if err != nil || len(files) == 0 {
-			log.Fatal("❌ Tidak ada wallet di bulk-wallets/. Jalankan dulu wallet-bulk.")
-		}
-
-		if walletCount > len(files) {
-			walletCount = len(files)
-		}
-
-		var wg sync.WaitGroup
-		jobs := make(chan string, walletCount)
-
-		go func() {
-			for j := 0; j < walletCount; j++ {
-				jobs <- "bulk-wallets/" + files[j].Name()
-			}
-			close(jobs)
-		}()
-
-		workers := 10
-		wg.Add(workers)
-		for wID := 0; wID < workers; wID++ {
-			go func() {
-				defer wg.Done()
-				for file := range jobs {
-					w, err := wallet.LoadWallet(file)
-					if err != nil {
-						fmt.Println("❌ gagal load wallet:", file, err)
-						continue
-					}
-					for j := 0; j < perWallet; j++ {
-						rnd := make([]byte, 4)
-						rand.Read(rnd)
-						toAddr := "hlcRnd" + hex.EncodeToString(rnd)
-						tx := ledger.NewTransaction(w, toAddr, 1)
-						_ = ledger.ValidateAndAddToMempool(tx)
-					}
-				}
-			}()
-		}
-		wg.Wait()
-
-		consensus.CommitBlock()
-		ledger.SaveAllData()
-		time.Sleep(time.Duration(interval) * time.Second)
-	}
-	fmt.Println("✅ Stress test selesai.")
+	fmt.Println("❌ stress-test dinonaktifkan (butuh HTTP API).")
+	return
 }
 
 func handleAutoCommit() {
@@ -372,79 +325,8 @@ func handleAutoCommit() {
 }
 
 func handleStressAndCommit() {
-	// Usage: stress-and-commit <walletCount> <perWallet> <intervalSeconds>
-	if len(os.Args) < 5 {
-		fmt.Println("Usage: hyperlux -stress-and-commit <walletCount> <perWallet> <intervalSeconds>")
-		return
-	}
-	walletCount, _ := strconv.Atoi(os.Args[2])
-	perWallet, _ := strconv.Atoi(os.Args[3])
-	interval, _ := strconv.Atoi(os.Args[4])
-
-	// Pastikan validator & wallet validator siap
-	ensureValidatorsReady()
-
-	// Jalankan auto-commit di goroutine terpisah
-	go func() {
-		for {
-			consensus.CommitBlock()
-			ledger.SaveAllData()
-			time.Sleep(time.Duration(interval) * time.Second)
-		}
-	}()
-
-	// Jalankan stress-test di goroutine utama
-	const maxRounds = 5
-	fmt.Printf("🚀 Stress test started: %d wallet × %d TX per round, commit every %ds, for %d rounds\n",
-		walletCount, perWallet, interval, maxRounds)
-
-	for i := 0; i < maxRounds; i++ {
-		fmt.Printf("--- Round %d/%d ---\n", i+1, maxRounds)
-
-		files, err := os.ReadDir("bulk-wallets")
-		if err != nil || len(files) == 0 {
-			log.Fatal("❌ Tidak ada wallet di bulk-wallets/. Jalankan dulu wallet-bulk.")
-		}
-
-		if walletCount > len(files) {
-			walletCount = len(files)
-		}
-
-		var wg sync.WaitGroup
-		jobs := make(chan string, walletCount)
-
-		go func() {
-			for j := 0; j < walletCount; j++ {
-				jobs <- "bulk-wallets/" + files[j].Name()
-			}
-			close(jobs)
-		}()
-
-		workers := 10
-		wg.Add(workers)
-		for wID := 0; wID < workers; wID++ {
-			go func() {
-				defer wg.Done()
-				for file := range jobs {
-					w, err := wallet.LoadWallet(file)
-					if err != nil {
-						fmt.Println("❌ gagal load wallet:", file, err)
-						continue
-					}
-					for j := 0; j < perWallet; j++ {
-						rnd := make([]byte, 4)
-						rand.Read(rnd)
-						toAddr := "hlcRnd" + hex.EncodeToString(rnd)
-						tx := ledger.NewTransaction(w, toAddr, 1)
-						_ = ledger.ValidateAndAddToMempool(tx)
-					}
-				}
-			}()
-		}
-		wg.Wait()
-		time.Sleep(time.Duration(interval) * time.Second)
-	}
-	fmt.Println("✅ Stress test selesai.")
+	fmt.Println("❌ stress-and-commit dinonaktifkan (butuh HTTP API).")
+	return
 }
 
 func handleWalletBulk() {
@@ -570,83 +452,14 @@ func handleFixValidators() {
 }
 
 func handleFullTest() {
-	// Usage: full-test <walletCount> <perWallet> <intervalSeconds>
-	if len(os.Args) < 5 {
-		fmt.Println("Usage: hyperlux -full-test <walletCount> <perWallet> <intervalSeconds>")
-		return
-	}
-
-	fmt.Println("🚀 Menyiapkan dan memulai pengujian penuh...")
-
-	// 1) Sinkronisasi & siapkan validator + wallet validators di memori
-	ledger.FixValidators()            // buat/repair daftar validator & file wallet validator
-	ledger.LoadValidators()           // muat validator ke memori
-	ledger.AutoLoadValidatorWallets() // muat wallet validator (agar CommitBlock tidak gagal)
-	ledger.SaveAllData()
-	fmt.Println("✅ Validator berhasil didaftarkan dan disimpan.")
-
-	// 2) Ambil parameter
-	walletCount, _ := strconv.Atoi(os.Args[2])
-	perWallet, _ := strconv.Atoi(os.Args[3])
-	interval, _ := strconv.Atoi(os.Args[4])
-
-	// 3) Jalankan auto-commit di goroutine terpisah (tanpa InitConsensus agar tidak dobel producer)
-	go func() {
-		for {
-			consensus.CommitBlock()
-			ledger.SaveAllData()
-			time.Sleep(time.Duration(interval) * time.Second)
-		}
-	}()
-
-	// 4) Jalankan stress-test
-	const maxRounds = 5
-	fmt.Printf("🚀 Stress test started: %d wallet × %d TX per round, commit every %ds, for %d rounds\n",
-		walletCount, perWallet, interval, maxRounds)
-
-	for i := 0; i < maxRounds; i++ {
-		fmt.Printf("--- Round %d/%d ---\n", i+1, maxRounds)
-
-		files, err := os.ReadDir("bulk-wallets")
-		if err != nil || len(files) == 0 {
-			log.Fatal("❌ Tidak ada wallet di bulk-wallets/. Jalankan dulu wallet-bulk.")
-		}
-		if walletCount > len(files) {
-			walletCount = len(files)
-		}
-
-		var wg sync.WaitGroup
-		jobs := make(chan string, walletCount)
-		go func() {
-			for j := 0; j < walletCount; j++ {
-				jobs <- "bulk-wallets/" + files[j].Name()
-			}
-			close(jobs)
-		}()
-		workers := 10
-		wg.Add(workers)
-		for wID := 0; wID < workers; wID++ {
-			go func() {
-				defer wg.Done()
-				for file := range jobs {
-					w, _ := wallet.LoadWallet(file)
-					for j := 0; j < perWallet; j++ {
-						rnd := make([]byte, 4)
-						rand.Read(rnd)
-						toAddr := "hlcRnd" + hex.EncodeToString(rnd)
-						tx := ledger.NewTransaction(w, toAddr, 1)
-						_ = ledger.ValidateAndAddToMempool(tx)
-					}
-				}
-			}()
-		}
-		wg.Wait()
-		time.Sleep(time.Duration(interval) * time.Second)
-	}
-	fmt.Println("✅ Stress test selesai.")
+	fmt.Println("❌ full-test dinonaktifkan (butuh HTTP API).")
+	return
 }
 
-// ===================== VALIDATOR SECURITY COMMANDS =====================
+func handleTxBulkMulti() {
+	fmt.Println("❌ tx-bulk-multi dinonaktifkan (butuh HTTP API).")
+	return
+}
 
 func handleValidatorStatus() {
 	// Usage: validator-status <address>

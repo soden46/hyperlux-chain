@@ -61,7 +61,7 @@ func ComputeMerkleRoot(txs []Transaction) string {
 }
 
 func hashBlockHeader(idx int, ts int64, prev, merkle, proposer string) string {
-	header := fmt.Sprintf("%d|%d|%s|%s|%s", idx, ts, prev, merkle, proposer)
+	header := fmt.Sprintf("%s|%d|%d|%s|%s|%s", ChainID, idx, ts, prev, merkle, proposer)
 	sum := sha256.Sum256([]byte(header))
 	return hex.EncodeToString(sum[:])
 }
@@ -271,13 +271,13 @@ type QuorumCert struct {
 	Votes []Vote `json:"votes"`
 }
 
-// voteSignData builds the signed payload for a vote: prefix "vote", height, hash, yes/no.
+// voteSignData builds the signed payload for a vote: prefix "vote", chain ID, height, hash, yes/no.
 func voteSignData(height int, hash string, yes bool) string {
 	yesNo := "no"
 	if yes {
 		yesNo = "yes"
 	}
-	return fmt.Sprintf("vote|%d|%s|%s", height, hash, yesNo)
+	return fmt.Sprintf("vote|%s|%d|%s|%s", ChainID, height, hash, yesNo)
 }
 
 // SignVote creates an ed25519 signature over the vote payload.

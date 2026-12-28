@@ -1,6 +1,7 @@
 package ledger
 
 import (
+	"crypto/ed25519"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -67,17 +68,38 @@ func AutoLoadValidatorWallets() {
 
 // ================== Load/Save Validators ==================
 
-func LoadValidators() {
+func LoadValidators() error {
 	data, err := os.ReadFile(validatorsDBFile)
 	if err != nil {
-		return
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return err
 	}
 	var list []ValidatorDef
 	if err := json.Unmarshal(data, &list); err != nil {
-		fmt.Println("⚠️ LoadValidators warn:", err)
-		return
+		Validators = nil
+		return err
+	}
+
+	for _, v := range list {
+		pubBytes, err := hex.DecodeString(v.PubKey)
+		if err != nil {
+			Validators = nil
+			return fmt.Errorf("invalid pubkey hex for %s: %w", v.Address, err)
+		}
+		if len(pubBytes) != ed25519.PublicKeySize {
+			Validators = nil
+			return fmt.Errorf("invalid pubkey length for %s: got %d, want %d", v.Address, len(pubBytes), ed25519.PublicKeySize)
+		}
+		computed := wallet.AddressFromPubEd(ed25519.PublicKey(pubBytes))
+		if v.Address != computed {
+			Validators = nil
+			return fmt.Errorf("address mismatch for %s: got %s, want %s", v.Address, v.Address, computed)
+		}
 	}
 	Validators = list
+	return nil
 }
 
 func SaveValidators() {
