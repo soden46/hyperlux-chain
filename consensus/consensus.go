@@ -107,8 +107,21 @@ func CommitBlock() {
 	sig := w.SignEd([]byte(block.Hash))
 	block.Signature = hex.EncodeToString(sig)
 
+	prop := ledger.Proposal{
+		Height:     height,
+		Round:      0,
+		ValidRound: -1,
+		Block:      block,
+	}
+	propSig, err := ledger.SignProposal(w, prop)
+	if err != nil {
+		fmt.Printf("❌ SignProposal: %v\n", err)
+		return
+	}
+	prop.Signature = propSig
+
 	// Catat proposal + vote untuk diri sendiri
-	vote, err := network.HandleProposal(block, w)
+	vote, err := network.HandleProposal(prop, w)
 	if err != nil {
 		fmt.Printf("❌ HandleProposal: %v\n", err)
 		return
@@ -120,7 +133,7 @@ func CommitBlock() {
 	}
 
 	// Siarkan proposal dan vote ke jaringan
-	if err := network.BroadcastProposal(block); err != nil {
+	if err := network.BroadcastProposal(prop); err != nil {
 		fmt.Printf("⚠️ Gagal siarkan proposal: %v\n", err)
 	}
 	if err := network.BroadcastVote(vote); err != nil {

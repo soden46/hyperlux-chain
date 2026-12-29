@@ -140,18 +140,18 @@ func PublishMiniBlockP2P(mb MiniBlock) error {
 	return TopicMini.Publish(context.Background(), encodeMiniBlock(mb))
 }
 
-func BroadcastProposal(block ledger.Block) error {
+func BroadcastProposal(p ledger.Proposal) error {
 	if Host == nil || PubSub == nil || TopicProposal == nil {
 		return errors.New("p2p not ready")
 	}
-	data, err := jsonMsg("proposal", block)
+	data, err := jsonMsg("proposal", p)
 	if err != nil {
 		return err
 	}
 	if err := TopicProposal.Publish(context.Background(), data); err != nil {
 		return err
 	}
-	fmt.Printf("🌐 Broadcasted proposal %d (hash=%.12s...)\n", block.Index, block.Hash)
+	fmt.Printf("🌐 Broadcasted proposal %d (hash=%.12s...)\n", p.Block.Index, p.Block.Hash)
 	return nil
 }
 

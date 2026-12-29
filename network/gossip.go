@@ -75,11 +75,8 @@ func StartGossip() {
 				fmt.Printf("📥 Block %d from peer ignored (no local wallet)\n", blk.Index)
 				continue
 			}
-			if _, err := HandleProposal(blk, w); err != nil {
-				fmt.Printf("📥 Block %d from peer rejected: %v\n", blk.Index, err)
-				continue
-			}
-			fmt.Printf("📥 Received block %d from peer (hash=%.12s...) queued for voting\n", blk.Index, blk.Hash)
+			// Legacy block topic is superseded by the signed proposal topic.
+			continue
 		}
 	}()
 
@@ -111,24 +108,27 @@ func StartGossip() {
 			if env.Type != "proposal" {
 				continue
 			}
-			var blk ledger.Block
-			if err := json.Unmarshal(env.Data, &blk); err != nil {
+			var prop ledger.Proposal
+			if err := json.Unmarshal(env.Data, &prop); err != nil {
+				continue
+			}
+			if !ledger.VerifyProposal(prop) {
 				continue
 			}
 			w := nodeWallet()
 			if w == nil {
-				fmt.Printf("📥 Proposal %d ignored (no local wallet)\n", blk.Index)
+				fmt.Printf("📥 Proposal %d ignored (no local wallet)\n", prop.Block.Index)
 				continue
 			}
-			vote, err := HandleProposal(blk, w)
+			vote, err := HandleProposal(prop, w)
 			if err != nil {
-				fmt.Printf("📥 Proposal %d rejected: %v\n", blk.Index, err)
+				fmt.Printf("📥 Proposal %d rejected: %v\n", prop.Block.Index, err)
 				continue
 			}
 			if err := BroadcastVote(vote); err != nil {
 				fmt.Printf("⚠️ Gagal siarkan vote: %v\n", err)
 			}
-			fmt.Printf("📥 Proposal %d dari peer, vote siarkan\n", blk.Index)
+			fmt.Printf("📥 Proposal %d dari peer, vote siarkan\n", prop.Block.Index)
 		}
 	}()
 
@@ -353,13 +353,27 @@ func processBufferedVotes(height int) {
 // (round-robin), validates block under ChainMu, records a vote via TryVote,
 // and signs the vote. It does NOT apply the block.
 // Returns the vote and error.
-func HandleProposal(block ledger.Block, w *wallet.Wallet) (ledger.Vote, error) {
+func HandleProposal(prop ledger.Proposal, w *wallet.Wallet) (ledger.Vote, error) {
 	if w == nil {
 		return ledger.Vote{}, fmt.Errorf("nil wallet")
 	}
 	if !isValidatorAddr(w.AddressEd) {
 		return ledger.Vote{}, fmt.Errorf("wallet %s not in validator registry", w.AddressEd)
 	}
+	if prop.Round != 0 {
+		return ledger.Vote{}, fmt.Errorf("unsupported proposal round %d", prop.Round)
+	}
+	if prop.ValidRound != -1 {
+		return ledger.Vote{}, fmt.Errorf("unsupported valid round %d", prop.ValidRound)
+	}
+	if prop.Height != prop.Block.Index {
+		return ledger.Vote{}, fmt.Errorf("proposal height mismatch")
+	}
+	if !ledger.VerifyProposal(prop) {
+		return ledger.Vote{}, fmt.Errorf("invalid proposal signature")
+	}
+
+	block := prop.Block
 
 	exp := ExpectedProposer(block.Index)
 	if exp == "" {
@@ -511,7 +525,7 @@ func HandleVote(vote ledger.Vote) error {
 		proposalMu.Unlock()
 		return fmt.Errorf("unsupported round %d (only 0)", vote.Round)
 	}
-	if vote.Type != "" && vote.Type != "precommit" {
+	if vote.Type != "precommit" {
 		proposalMu.Unlock()
 		return fmt.Errorf("unsupported vote type %q", vote.Type)
 	}

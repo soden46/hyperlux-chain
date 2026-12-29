@@ -99,7 +99,7 @@ func TestCommitBlock_OnlyProposerProposes(t *testing.T) {
 	sig := proposer.SignEd([]byte(block.Hash))
 	block.Signature = hex.EncodeToString(sig)
 
-	vote, err := network.HandleProposal(block, proposer)
+	vote, err := network.HandleProposal(ledger.Proposal{Height: block.Index, Round: 0, ValidRound: -1, Block: block, Signature: func() string { sig,_ := ledger.SignProposal(proposer, ledger.Proposal{Height:block.Index,Round:0,ValidRound:-1,Block:block}); return sig }()}, proposer)
 	if err != nil {
 		t.Fatalf("HandleProposal proposer: %v", err)
 	}
@@ -130,7 +130,7 @@ func TestCommitBlock_NonProposerRejected(t *testing.T) {
 	sig := nonProp.SignEd([]byte(block.Hash))
 	block.Signature = hex.EncodeToString(sig)
 
-	_, err := network.HandleProposal(block, nonProp)
+	_, err := network.HandleProposal(ledger.Proposal{Height: block.Index, Round: 0, ValidRound: -1, Block: block, Signature: func() string { sig,_ := ledger.SignProposal(nonProp, ledger.Proposal{Height:block.Index,Round:0,ValidRound:-1,Block:block}); return sig }()}, nonProp)
 	if err == nil {
 		t.Fatal("bukan proposer harus ditolak oleh HandleProposal")
 	}
@@ -152,7 +152,7 @@ func TestCommitBlock_QuorumAppliesBlock(t *testing.T) {
 	block.Signature = hex.EncodeToString(sig)
 
 	// Proposer mencatat proposal + vote-nya
-	vote, err := network.HandleProposal(block, proposer)
+	vote, err := network.HandleProposal(ledger.Proposal{Height: block.Index, Round: 0, ValidRound: -1, Block: block, Signature: func() string { sig,_ := ledger.SignProposal(proposer, ledger.Proposal{Height:block.Index,Round:0,ValidRound:-1,Block:block}); return sig }()}, proposer)
 	if err != nil {
 		t.Fatalf("HandleProposal: %v", err)
 	}

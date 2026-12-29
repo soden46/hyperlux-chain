@@ -17,7 +17,7 @@ func BroadcastBlock(_ ledger.Block) error { return nil }
 
 func PublishMiniBlockP2P(_ MiniBlock) error { return nil }
 
-func BroadcastProposal(_ ledger.Block) error { return nil }
+func BroadcastProposal(_ ledger.Proposal) error { return nil }
 
 func BroadcastVote(_ ledger.Vote) error { return nil }
 

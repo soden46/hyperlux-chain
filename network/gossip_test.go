@@ -93,6 +93,16 @@ func makeGossipBlock(t *testing.T, proposer *wallet.Wallet, recipient string, in
 	return block
 }
 
+func signedProposal(w *wallet.Wallet, block ledger.Block) ledger.Proposal {
+	p := ledger.Proposal{Height: block.Index, Round: 0, ValidRound: -1, Block: block}
+	sig, err := ledger.SignProposal(w, p)
+	if err != nil {
+		panic(err)
+	}
+	p.Signature = sig
+	return p
+}
+
 func makeGossipVote(t *testing.T, w *wallet.Wallet, height int, hash string, yes bool) ledger.Vote {
 	t.Helper()
 	sig, err := ledger.SignVote(w, height, 0, "precommit", hash, yes)
@@ -125,7 +135,7 @@ func TestHandleProposal_WrongProposerRejected(t *testing.T) {
 	}
 
 	block := makeGossipBlock(t, wrong, wallets[1].AddressEd, 1, ledger.Blockchain[0].Hash)
-	_, err := HandleProposal(block, wrong)
+	_, err := HandleProposal(signedProposal(wrong, block), wrong)
 	if err == nil {
 		t.Fatal("wrong proposer should be rejected")
 	}
@@ -149,7 +159,7 @@ func TestHandleProposal_InvalidBlockNotVoted(t *testing.T) {
 	blockSig := proposer.SignEd([]byte(block.Hash))
 	block.Signature = hex.EncodeToString(blockSig)
 
-	_, err := HandleProposal(block, proposer)
+	_, err := HandleProposal(signedProposal(proposer, block), proposer)
 	if err == nil {
 		t.Fatal("invalid block should be rejected")
 	}
@@ -164,7 +174,7 @@ func TestHandleVote_NoDoubleVote(t *testing.T) {
 	proposer := findWalletByAddr(wallets, exp)
 
 	block := makeGossipBlock(t, proposer, wallets[1].AddressEd, 1, ledger.Blockchain[0].Hash)
-	if _, err := HandleProposal(block, proposer); err != nil {
+	if _, err := HandleProposal(signedProposal(proposer, block), proposer); err != nil {
 		t.Fatalf("HandleProposal: %v", err)
 	}
 
@@ -183,7 +193,7 @@ func TestHandleVote_TwoOfThreeNoApply(t *testing.T) {
 	proposer := findWalletByAddr(wallets, exp)
 
 	block := makeGossipBlock(t, proposer, wallets[1].AddressEd, 1, ledger.Blockchain[0].Hash)
-	if _, err := HandleProposal(block, proposer); err != nil {
+	if _, err := HandleProposal(signedProposal(proposer, block), proposer); err != nil {
 		t.Fatalf("HandleProposal: %v", err)
 	}
 
@@ -218,7 +228,7 @@ func TestHandleVote_ThreeVotesApplyOnce(t *testing.T) {
 	proposer := findWalletByAddr(wallets, exp)
 
 	block := makeGossipBlock(t, proposer, wallets[1].AddressEd, 1, ledger.Blockchain[0].Hash)
-	if _, err := HandleProposal(block, proposer); err != nil {
+	if _, err := HandleProposal(signedProposal(proposer, block), proposer); err != nil {
 		t.Fatalf("HandleProposal: %v", err)
 	}
 
@@ -253,7 +263,7 @@ func TestHandleVote_FakeVoteIgnored(t *testing.T) {
 	proposer := findWalletByAddr(wallets, exp)
 
 	block := makeGossipBlock(t, proposer, wallets[1].AddressEd, 1, ledger.Blockchain[0].Hash)
-	if _, err := HandleProposal(block, proposer); err != nil {
+	if _, err := HandleProposal(signedProposal(proposer, block), proposer); err != nil {
 		t.Fatalf("HandleProposal: %v", err)
 	}
 
@@ -295,7 +305,7 @@ func TestHandleProposal_NonProposerNodeReceivesAndApplies(t *testing.T) {
 		}
 	}
 
-	vote, err := HandleProposal(block, nonProp)
+	vote, err := HandleProposal(signedProposal(proposer, block), nonProp)
 	if err != nil {
 		t.Fatalf("HandleProposal non-proposer: %v", err)
 	}
@@ -339,7 +349,7 @@ func TestHandleProposal_UnregisteredWalletRejected(t *testing.T) {
 
 	unreg := wallet.GenerateWallet() // tidak ada di registry
 	block := makeGossipBlock(t, wallets[0], wallets[1].AddressEd, 1, ledger.Blockchain[0].Hash)
-	_, err := HandleProposal(block, unreg)
+	_, err := HandleProposal(signedProposal(unreg, block), unreg)
 	if err == nil {
 		t.Fatal("wallet yang tidak terdaftar harus ditolak")
 	}
@@ -362,7 +372,7 @@ func TestHandleVote_ApplyFailureAllowsRetry(t *testing.T) {
 
 	// Proposal height 1
 	block1 := makeGossipBlock(t, proposer, wallets[1].AddressEd, 1, ledger.Blockchain[0].Hash)
-	if _, err := HandleProposal(block1, proposer); err != nil {
+	if _, err := HandleProposal(signedProposal(proposer, block1), proposer); err != nil {
 		t.Fatalf("HandleProposal block1: %v", err)
 	}
 
@@ -446,7 +456,7 @@ func TestHandleVote_BufferedBeforeProposal(t *testing.T) {
 	chainBefore := len(ledger.Blockchain)
 
 	// Proposal tersimpan -> buffer diproses -> quorum tercapai -> commit.
-	if _, err := HandleProposal(block, w1); err != nil {
+	if _, err := HandleProposal(signedProposal(w1, block), w1); err != nil {
 		t.Fatalf("HandleProposal: %v", err)
 	}
 
@@ -474,7 +484,7 @@ func TestHandleVote_BufferedWrongHashIgnored(t *testing.T) {
 	}
 
 	chainBefore := len(ledger.Blockchain)
-	if _, err := HandleProposal(block, w1); err != nil {
+	if _, err := HandleProposal(signedProposal(w1, block), w1); err != nil {
 		t.Fatalf("HandleProposal: %v", err)
 	}
 	// Hanya vote proposer (1) < threshold (2) -> tidak commit.
@@ -502,7 +512,7 @@ func TestHandleVote_BufferedNonValidatorRejected(t *testing.T) {
 	}
 
 	chainBefore := len(ledger.Blockchain)
-	if _, err := HandleProposal(block, w1); err != nil {
+	if _, err := HandleProposal(signedProposal(w1, block), w1); err != nil {
 		t.Fatalf("HandleProposal: %v", err)
 	}
 	if got := len(ledger.Blockchain); got != chainBefore {
