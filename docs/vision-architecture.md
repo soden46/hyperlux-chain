@@ -9,7 +9,7 @@ dan fitur.
 
 | Sumber | Kompatibel (wallet/API/kontrak/bridge) | Meniru fitur |
 |---|---|---|
-| Ethereum | secp256k1 + Keccak-256, EVM, RPC MetaMask, tx bertipe, chain ID angka | smart contract, tooling, ERC standar |
+| Ethereum | secp256k1 + Keccak-256, EVM, RPC MetaMask, tx bertype, chain ID angka | smart contract, tooling, ERC standar |
 | Solana | Ed25519, model akun, format tx, wallet chain custom | SVM, program Solana, eksekusi paralel |
 | XRP | wallet/API XRPL, alamat dan signature | payment/escrow/DEX native |
 | ICP | canister Wasm, HTTPS outcalls, threshold signature | reverse gas, serve web, kontrak Wasm |
@@ -88,18 +88,22 @@ Keputusan:
 **ASUMSI**: Hyra AI belum memiliki spesifikasi publik; diperlakukan sebagai
 pasar kerja off-chain.
 
+Validator **tidak** menjalankan atau menilai model AI. Validator hanya
+memverifikasi bukti hasil (hash, metadata, signature) dan mengelola escrow
+berdasarkan state machine di bawah ini.
+
 Alur:
 1. User membuat job AI dan mendanai escrow.
 2. Worker off-chain mengerjakan job.
 3. Worker mengirim bukti hasil (hash, metadata, signature).
-4. Validator memverifikasi bukti sesuai aturan deterministik.
-5. Jika valid, escrow dicairkan; jika tidak, slashing reputasi.
+4. Requester melepas pembayaran atau raises dispute.
+5. Arbiter memutuskan dispute, atau dana dikembalikan saat lewat waktu.
 
 On-chain:
-- ID job, escrow, hash hasil, reputasi, pembayaran.
+- ID job, escrow, jaminan, hash hasil, status, deadline (tinggi blok).
 
 Off-chain:
-- Eksekusi model AI, data mentah, inferensi.
+- Eksekusi model AI, data mentah, file hasil, inferensi.
 
 ## 7. State Akun Terpadu
 
@@ -174,13 +178,16 @@ Dampak:
 - RPC minimum MetaMask
 - fee/gas metering
 
-Roadmap:
-1. EVM adapter + RPC MetaMask.
-2. Wasm canister + HTTPS outcalls.
-3. Fee/gas metering.
-4. Native payment/escrow.
-5. Threshold signature.
-6. AI job market.
+Roadmap (satu):
+1. Konsensus 4 node + sync.
+2. Token di genesis.
+3. Escrow job AI.
+4. Worker dan arbiter.
+5. EVM, Wasm, dan fitur lain.
+
+Bagian 1, 6, dan 12 disesuaikan dengan roadmap di atas: target produk pertama
+adalah pembayaran job AI dengan token native, fokus kegunaan, bukan klaim TPS
+atau airdrop.
 
 Kriteria lulus per tahap: unit test, -race, build -tags p2p, dan benchmark.
 
@@ -189,6 +196,31 @@ Ditunda sengaja:
 - XRPL wallet compatibility
 - serve web penuh
 - tiga VM sekaligus
+
+## State Job AI
+
+| State | Siapa boleh kirim tx apa | Batas tinggi blok | Hasil default kalau lewat | Dana | Jaminan |
+|---|---|---|---|---|---|
+| `Open` | Siapa pun: `ClaimJob` | Claim deadline | `Refunded` | Kembali ke requester | — |
+| `Claimed` | Hanya worker: `SubmitResult` | Result deadline | `Refunded` | Kembali ke requester | Kembali ke worker |
+| `Submitted` | Requester: `Release` atau `Dispute` | Response deadline | `Released` | Ke worker | Kembali ke worker |
+| `Disputed` | Arbiter: keputusan akhir | Dispute deadline | `Released` | Ke worker | Kembali ke worker |
+
+Skenario wajib tercakup:
+- Open tanpa worker: lewat claim deadline -> `Refunded`, dana kembali.
+- Claimed tanpa hasil: lewat result deadline -> `Refunded`, dana kembali dan jaminan kembali ke worker.
+- Submitted tanpa respons requester: lewat response deadline -> `Released`, pembayaran ke worker.
+- Disputed tanpa keputusan arbiter: lewat dispute deadline -> `Released`, pembayaran ke worker (default).
+
+Deadline memakai tinggi blok, bukan jam. Versi awal: worker tepercaya dan
+arbiter untuk sengketa. Risiko: kepercayaan terpusat, potensi kolusi. Verifikasi
+otomatis ditulis sebagai rencana lanjutan.
+
+## Token
+
+- Suplai awal di genesis, tanpa airdrop bebas.
+- Testnet saja, tanpa nilai uang.
+- Perlu tinjauan hukum (BI/OJK) sebelum dipakai nyata.
 
 ## Keputusan yang Harus Diambil
 
@@ -204,58 +236,3 @@ Trade-off:
 
 Rekomendasi: Hybrid (EVM + Wasm) dengan Ed25519 sebagai skema utama, secp256k1
 sebagai skema kompatibilitas, dan fee/gas konsisten.
-
-## Produk Pertama: Bayar Job AI dengan Token Native
-
-Target produk pertama adalah pembayaran job AI memakai token native Hyperlux.
-Fokusnya kegunaan, bukan klaim TPS atau airdrop.
-
-Alur:
-1. `CreateJob`: dana masuk escrow.
-2. `ClaimJob`: worker menaruh jaminan.
-3. `SubmitResult`: hash hasil on-chain, file off-chain.
-4. `Release` atau `Dispute`.
-5. `Refund`.
-
-Modul native Go, tanpa EVM.
-
-### State machine job AI
-
-- `Open` -> `Claimed` -> `Submitted` -> `Released` / `Disputed` / `Refunded`
-- `Open`: dana masuk escrow, siapa pun boleh `ClaimJob`.
-- `Claimed`: worker menaruh jaminan, hanya worker boleh `SubmitResult`.
-- `Submitted`: hasil masuk, requester boleh `Release` atau `Dispute`.
-- `Released`: escrow ke worker + jaminan kembali.
-- `Disputed`: arbiter memutuskan.
-- `Refunded`: dana kembali ke requester jika deadline lewat.
-
-Deadline memakai tinggi blok, bukan jam. Tiap state, termasuk `Dispute`,
-punya batas waktu dan hasil default supaya dana tidak nyangkut.
-
-### Versi awal
-
-- Worker tepercaya dan arbiter untuk sengketa.
-- Risiko: kepercayaan terpusat, potensi kolusi.
-- Verifikasi otomatis ditulis sebagai rencana lanjutan.
-
-### Perubahan format tx
-
-- Tipe tx baru: `CreateJob`, `ClaimJob`, `SubmitResult`, `Release`,
-  `Dispute`, `Refund`.
-- Field baru ikut di-sign (height, round, type, hash, chain ID).
-- Penyimpanan state: escrow, jaminan, deadline (dalam height), status job.
-- Sync: node tertinggal memuat state job dari blok.
-
-### Token
-
-- Suplai awal di genesis, tanpa airdrop bebas.
-- Testnet saja, tanpa nilai uang.
-- Perlu tinjauan hukum (BI/OJK) sebelum dipakai nyata.
-
-### Roadmap
-
-0. Konsensus 4 node + sync.
-1. Token di genesis.
-2. Escrow job AI.
-3. Worker dan arbiter.
-4. EVM, Wasm, dan fitur lain.
