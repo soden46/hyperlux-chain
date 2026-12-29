@@ -204,5 +204,58 @@ Trade-off:
 
 Rekomendasi: Hybrid (EVM + Wasm) dengan Ed25519 sebagai skema utama, secp256k1
 sebagai skema kompatibilitas, dan fee/gas konsisten.
-EOF
-echo written
+
+## Produk Pertama: Bayar Job AI dengan Token Native
+
+Target produk pertama adalah pembayaran job AI memakai token native Hyperlux.
+Fokusnya kegunaan, bukan klaim TPS atau airdrop.
+
+Alur:
+1. `CreateJob`: dana masuk escrow.
+2. `ClaimJob`: worker menaruh jaminan.
+3. `SubmitResult`: hash hasil on-chain, file off-chain.
+4. `Release` atau `Dispute`.
+5. `Refund`.
+
+Modul native Go, tanpa EVM.
+
+### State machine job AI
+
+- `Open` -> `Claimed` -> `Submitted` -> `Released` / `Disputed` / `Refunded`
+- `Open`: dana masuk escrow, siapa pun boleh `ClaimJob`.
+- `Claimed`: worker menaruh jaminan, hanya worker boleh `SubmitResult`.
+- `Submitted`: hasil masuk, requester boleh `Release` atau `Dispute`.
+- `Released`: escrow ke worker + jaminan kembali.
+- `Disputed`: arbiter memutuskan.
+- `Refunded`: dana kembali ke requester jika deadline lewat.
+
+Deadline memakai tinggi blok, bukan jam. Tiap state, termasuk `Dispute`,
+punya batas waktu dan hasil default supaya dana tidak nyangkut.
+
+### Versi awal
+
+- Worker tepercaya dan arbiter untuk sengketa.
+- Risiko: kepercayaan terpusat, potensi kolusi.
+- Verifikasi otomatis ditulis sebagai rencana lanjutan.
+
+### Perubahan format tx
+
+- Tipe tx baru: `CreateJob`, `ClaimJob`, `SubmitResult`, `Release`,
+  `Dispute`, `Refund`.
+- Field baru ikut di-sign (height, round, type, hash, chain ID).
+- Penyimpanan state: escrow, jaminan, deadline (dalam height), status job.
+- Sync: node tertinggal memuat state job dari blok.
+
+### Token
+
+- Suplai awal di genesis, tanpa airdrop bebas.
+- Testnet saja, tanpa nilai uang.
+- Perlu tinjauan hukum (BI/OJK) sebelum dipakai nyata.
+
+### Roadmap
+
+0. Konsensus 4 node + sync.
+1. Token di genesis.
+2. Escrow job AI.
+3. Worker dan arbiter.
+4. EVM, Wasm, dan fitur lain.
