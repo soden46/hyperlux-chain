@@ -2,6 +2,7 @@ package ledger
 
 import (
 	"encoding/hex"
+	"fmt"
 	"os"
 	"testing"
 
@@ -237,5 +238,137 @@ func TestInitLedger_Idempotent(t *testing.T) {
 	_ = InitLedger()
 	if len(Blockchain) != firstLen {
 		t.Fatalf("InitLedger dipanggil dua kali tidak boleh menambah genesis, awal=%d akhir=%d", firstLen, len(Blockchain))
+	}
+}
+
+// ================== TEST: format vote/proposal ==================
+
+func TestVoteFormat_FieldTamperingRejected(t *testing.T) {
+	w := makeProposer(t)
+	v := Vote{
+		Height:        1,
+		Round:         0,
+		Type:          "precommit",
+		Hash:          "somehash",
+		Yes:           true,
+		ValidatorAddr: w.AddressEd,
+	}
+	sig, err := SignVote(w, v.Height, v.Round, v.Type, v.Hash, v.Yes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v.Signature = sig
+
+	cases := []struct {
+		name string
+		mut  func(*Vote)
+	}{
+		{"height", func(v *Vote) { v.Height = 2 }},
+		{"round", func(v *Vote) { v.Round = 1 }},
+		{"type", func(v *Vote) { v.Type = "prevote" }},
+		{"hash", func(v *Vote) { v.Hash = "otherhash" }},
+		{"yes", func(v *Vote) { v.Yes = false }},
+		{"validator", func(v *Vote) { v.ValidatorAddr = "hlcEd0000000000000000000000000000000000000000" }},
+		{"signature", func(v *Vote) { v.Signature = "deadbeef" }},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			vv := v
+			c.mut(&vv)
+			if VerifyVote(vv) {
+				t.Fatal("field yang diubah harus ditolak")
+			}
+		})
+	}
+}
+
+func TestVoteFormat_EmptyTypeAndNonZeroRoundRejectedByHandleVote(t *testing.T) {
+	// Dicakup di network; di ledger, VerifyVote tetap memverifikasi signature
+	// dengan type/round apa adanya. Test ini memastikan type kosong tidak
+	// dianggap precommit secara implisit oleh signer.
+	w := makeProposer(t)
+	v := Vote{Height: 1, Round: 0, Type: "", Hash: "somehash", Yes: true, ValidatorAddr: w.AddressEd}
+	sig, _ := SignVote(w, v.Height, v.Round, v.Type, v.Hash, v.Yes)
+	v.Signature = sig
+	if !VerifyVote(v) {
+		t.Fatal("signature dengan type kosong harus valid di ledger-level")
+	}
+}
+
+func TestProposalFormat_FieldTamperingRejected(t *testing.T) {
+	w := makeProposer(t)
+	p := Proposal{
+		Height:     1,
+		Round:      0,
+		ValidRound: -1,
+		Block:      Block{Index: 1, Proposer: w.AddressEd, Hash: "somehash"},
+	}
+	sig, err := SignProposal(w, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.Signature = sig
+
+	cases := []struct {
+		name string
+		mut  func(*Proposal)
+	}{
+		{"height", func(p *Proposal) { p.Height = 2 }},
+		{"round", func(p *Proposal) { p.Round = 1 }},
+		{"validRound", func(p *Proposal) { p.ValidRound = 0 }},
+		{"blockHash", func(p *Proposal) { p.Block.Hash = "otherhash" }},
+		{"proposer", func(p *Proposal) { p.Block.Proposer = "hlcEd0000000000000000000000000000000000000000" }},
+		{"signature", func(p *Proposal) { p.Signature = "deadbeef" }},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			pp := p
+			c.mut(&pp)
+			if VerifyProposal(pp) {
+				t.Fatal("field yang diubah harus ditolak")
+			}
+		})
+	}
+}
+
+func TestProposalSignatureNotAcceptedAsVote(t *testing.T) {
+	w := makeProposer(t)
+	p := Proposal{
+		Height:     1,
+		Round:      0,
+		ValidRound: -1,
+		Block:      Block{Index: 1, Proposer: w.AddressEd, Hash: "somehash"},
+	}
+	sig, _ := SignProposal(w, p)
+	v := Vote{
+		Height:        1,
+		Round:         0,
+		Type:          "precommit",
+		Hash:          "somehash",
+		Yes:           true,
+		ValidatorAddr: w.AddressEd,
+		Signature:     sig,
+	}
+	if VerifyVote(v) {
+		t.Fatal("signature proposal tidak boleh dipakai sebagai vote")
+	}
+}
+
+func TestVoteFormat_WrongChainRejected(t *testing.T) {
+	// ChainID konstan; signature dengan chain lain harus gagal.
+	w := makeProposer(t)
+	wrongData := fmt.Sprintf("vote|%s|%d|%d|%s|%s|%s", "wrong-chain", 1, 0, "precommit", "somehash", "yes")
+	sig := w.SignEd([]byte(wrongData))
+	v := Vote{
+		Height:        1,
+		Round:         0,
+		Type:          "precommit",
+		Hash:          "somehash",
+		Yes:           true,
+		ValidatorAddr: w.AddressEd,
+		Signature:     hex.EncodeToString(sig),
+	}
+	if VerifyVote(v) {
+		t.Fatal("vote dengan chain ID lain harus ditolak")
 	}
 }

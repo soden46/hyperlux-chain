@@ -547,3 +547,22 @@ func TestHandleVote_ConcurrentWithApplyBlock(t *testing.T) {
 
 	wg.Wait()
 }
+
+// ================== TEST: buffer menolak round/type salah ==================
+
+func TestHandleVote_BufferRejectsBadRoundAndType(t *testing.T) {
+	wallets := setupGossipTest(t, 1)
+	w := wallets[0]
+
+	v := makeGossipVote(t, w, 1, "somehash", true)
+	v.Round = 1
+	if err := HandleVote(v); err == nil {
+		t.Fatal("round 1 harus ditolak (termasuk buffer)")
+	}
+
+	v2 := makeGossipVote(t, w, 1, "somehash", true)
+	v2.Type = ""
+	if err := HandleVote(v2); err == nil {
+		t.Fatal("type kosong harus ditolak (termasuk buffer)")
+	}
+}
