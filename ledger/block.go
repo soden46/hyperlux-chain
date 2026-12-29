@@ -261,28 +261,39 @@ func ValidateBlock(b Block) bool {
 
 type Vote struct {
 	Height        int    `json:"height"`
+	Round         int    `json:"round"`
+	Type          string `json:"type"`
 	Hash          string `json:"hash"`
 	Yes           bool   `json:"yes"`
 	ValidatorAddr string `json:"validator_addr"`
 	Signature     string `json:"signature"`
 }
 
+type Proposal struct {
+	Height     int    `json:"height"`
+	Round      int    `json:"round"`
+	ValidRound int    `json:"valid_round"`
+	Block      Block  `json:"block"`
+	Signature  string `json:"signature"`
+}
+
 type QuorumCert struct {
 	Votes []Vote `json:"votes"`
 }
 
-// voteSignData builds the signed payload for a vote: prefix "vote", chain ID, height, hash, yes/no.
-func voteSignData(height int, hash string, yes bool) string {
+// voteSignData builds the signed payload for a vote: prefix "vote", chain ID,
+// height, round, type, hash, yes/no.
+func voteSignData(height, round int, voteType, hash string, yes bool) string {
 	yesNo := "no"
 	if yes {
 		yesNo = "yes"
 	}
-	return fmt.Sprintf("vote|%s|%d|%s|%s", ChainID, height, hash, yesNo)
+	return fmt.Sprintf("vote|%s|%d|%d|%s|%s|%s", ChainID, height, round, voteType, hash, yesNo)
 }
 
 // SignVote creates an ed25519 signature over the vote payload.
-func SignVote(w *wallet.Wallet, height int, hash string, yes bool) (string, error) {
-	data := []byte(voteSignData(height, hash, yes))
+func SignVote(w *wallet.Wallet, height, round int, voteType, hash string, yes bool) (string, error) {
+	data := []byte(voteSignData(height, round, voteType, hash, yes))
 	sig := w.SignEd(data)
 	return hex.EncodeToString(sig), nil
 }
@@ -309,7 +320,43 @@ func VerifyVote(v Vote) bool {
 		return false
 	}
 
-	data := []byte(voteSignData(v.Height, v.Hash, v.Yes))
+	data := []byte(voteSignData(v.Height, v.Round, v.Type, v.Hash, v.Yes))
+	return ed25519.Verify(ed25519.PublicKey(pubBytes), data, sigBytes)
+}
+
+// proposalSignData builds the signed payload for a proposal.
+func proposalSignData(p Proposal) string {
+	return fmt.Sprintf("proposal|%s|%d|%d|%d|%s", ChainID, p.Height, p.Round, p.ValidRound, p.Block.Hash)
+}
+
+// SignProposal creates an ed25519 signature over the proposal payload.
+func SignProposal(w *wallet.Wallet, p Proposal) (string, error) {
+	data := []byte(proposalSignData(p))
+	sig := w.SignEd(data)
+	return hex.EncodeToString(sig), nil
+}
+
+// VerifyProposal checks a proposal's signature using the proposer's PubKey.
+func VerifyProposal(p Proposal) bool {
+	pubKeyHex := ""
+	for _, val := range Validators {
+		if val.Address == p.Block.Proposer {
+			pubKeyHex = val.PubKey
+			break
+		}
+	}
+	if pubKeyHex == "" {
+		return false
+	}
+	pubBytes, err1 := hex.DecodeString(pubKeyHex)
+	sigBytes, err2 := hex.DecodeString(p.Signature)
+	if err1 != nil || err2 != nil {
+		return false
+	}
+	if len(pubBytes) != ed25519.PublicKeySize {
+		return false
+	}
+	data := []byte(proposalSignData(p))
 	return ed25519.Verify(ed25519.PublicKey(pubBytes), data, sigBytes)
 }
 

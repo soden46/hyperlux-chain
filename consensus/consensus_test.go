@@ -195,12 +195,14 @@ func TestCommitBlock_MempoolSnapshotNoStateChange(t *testing.T) {
 }
 
 func networkVote(w *wallet.Wallet, height int, hash string, yes bool) ledger.Vote {
-	sig, err := ledger.SignVote(w, height, hash, yes)
+	sig, err := ledger.SignVote(w, height, 0, "precommit", hash, yes)
 	if err != nil {
 		panic(fmt.Sprintf("SignVote: %v", err))
 	}
 	return ledger.Vote{
 		Height:        height,
+		Round:         0,
+		Type:          "precommit",
 		Hash:          hash,
 		Yes:           yes,
 		ValidatorAddr: w.AddressEd,

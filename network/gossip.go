@@ -343,12 +343,14 @@ func HandleProposal(block ledger.Block, w *wallet.Wallet) (ledger.Vote, error) {
 		return ledger.Vote{}, fmt.Errorf("try vote: %w", err)
 	}
 
-	sig, err := ledger.SignVote(w, block.Index, block.Hash, true)
+	sig, err := ledger.SignVote(w, block.Index, 0, "precommit", block.Hash, true)
 	if err != nil {
 		return ledger.Vote{}, fmt.Errorf("sign vote: %w", err)
 	}
 	vote := ledger.Vote{
 		Height:        block.Index,
+		Round:         0,
+		Type:          "precommit",
 		Hash:          block.Hash,
 		Yes:           true,
 		ValidatorAddr: w.AddressEd,
@@ -439,6 +441,15 @@ func HandleVote(vote ledger.Vote) error {
 	if !ok {
 		proposalMu.Unlock()
 		return fmt.Errorf("no proposal for height %d", vote.Height)
+	}
+
+	if vote.Round != 0 {
+		proposalMu.Unlock()
+		return fmt.Errorf("unsupported round %d (only 0)", vote.Round)
+	}
+	if vote.Type != "" && vote.Type != "precommit" {
+		proposalMu.Unlock()
+		return fmt.Errorf("unsupported vote type %q", vote.Type)
 	}
 
 	if !isValidatorAddr(vote.ValidatorAddr) {

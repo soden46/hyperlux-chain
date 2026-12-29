@@ -35,12 +35,14 @@ func setupTestValidators(t *testing.T, n int) []*wallet.Wallet {
 
 func makeVote(t *testing.T, height int, hash string, yes bool, w *wallet.Wallet) Vote {
 	t.Helper()
-	sig, err := SignVote(w, height, hash, yes)
+	sig, err := SignVote(w, height, 0, "precommit", hash, yes)
 	if err != nil {
 		t.Fatalf("SignVote: %v", err)
 	}
 	return Vote{
 		Height:        height,
+		Round:         0,
+		Type:          "precommit",
 		Hash:          hash,
 		Yes:           yes,
 		ValidatorAddr: w.AddressEd,

@@ -94,12 +94,14 @@ func makeGossipBlock(t *testing.T, proposer *wallet.Wallet, recipient string, in
 
 func makeGossipVote(t *testing.T, w *wallet.Wallet, height int, hash string, yes bool) ledger.Vote {
 	t.Helper()
-	sig, err := ledger.SignVote(w, height, hash, yes)
+	sig, err := ledger.SignVote(w, height, 0, "precommit", hash, yes)
 	if err != nil {
 		t.Fatalf("SignVote: %v", err)
 	}
 	return ledger.Vote{
 		Height:        height,
+		Round:         0,
+		Type:          "precommit",
 		Hash:          hash,
 		Yes:           yes,
 		ValidatorAddr: w.AddressEd,
