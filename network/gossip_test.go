@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 	"time"
 
@@ -415,4 +416,124 @@ func TestHandleVote_ApplyFailureAllowsRetry(t *testing.T) {
 	// Proses height BERURUTAN tetap bisa dilakukan jika chain telah bertambah
 	// melalui jalan lain (diluar cakupan tes ini karena chain masih tertahan
 	// di genesis setelah ApplyBlock gagal).
+}
+
+// ================== TEST: vote buffered sebelum proposal ==================
+
+func TestHandleVote_BufferedBeforeProposal(t *testing.T) {
+	wallets := setupGossipTest(t, 2)
+	w1 := wallets[0]
+	w2 := wallets[1]
+
+	// Pastikan w1 adalah proposer height 1.
+	exp := ExpectedProposer(1)
+	if w1.AddressEd != exp {
+		w1, w2 = w2, w1
+	}
+	if w1.AddressEd != ExpectedProposer(1) {
+		t.Fatal("setup proposer salah")
+	}
+
+	last := ledger.Blockchain[len(ledger.Blockchain)-1]
+	block := makeGossipBlock(t, w1, w2.AddressEd, 1, last.Hash)
+
+	// Vote dari w2 datang DULU (sebelum proposal) -> harus di-buffer.
+	v := makeGossipVote(t, w2, 1, block.Hash, true)
+	if err := HandleVote(v); err != nil {
+		t.Fatalf("HandleVote (buffer) seharusnya sukses: %v", err)
+	}
+
+	chainBefore := len(ledger.Blockchain)
+
+	// Proposal tersimpan -> buffer diproses -> quorum tercapai -> commit.
+	if _, err := HandleProposal(block, w1); err != nil {
+		t.Fatalf("HandleProposal: %v", err)
+	}
+
+	if got := len(ledger.Blockchain); got != chainBefore+1 {
+		t.Fatalf("blok harus commit setelah vote buffered: before=%d after=%d", chainBefore, got)
+	}
+}
+
+func TestHandleVote_BufferedWrongHashIgnored(t *testing.T) {
+	wallets := setupGossipTest(t, 2)
+	w1 := wallets[0]
+	w2 := wallets[1]
+	exp := ExpectedProposer(1)
+	if w1.AddressEd != exp {
+		w1, w2 = w2, w1
+	}
+
+	last := ledger.Blockchain[len(ledger.Blockchain)-1]
+	block := makeGossipBlock(t, w1, w2.AddressEd, 1, last.Hash)
+
+	// Buffer vote dengan hash salah.
+	v := makeGossipVote(t, w2, 1, "deadbeef", true)
+	if err := HandleVote(v); err != nil {
+		t.Fatalf("HandleVote (buffer) seharusnya sukses: %v", err)
+	}
+
+	chainBefore := len(ledger.Blockchain)
+	if _, err := HandleProposal(block, w1); err != nil {
+		t.Fatalf("HandleProposal: %v", err)
+	}
+	// Hanya vote proposer (1) < threshold (2) -> tidak commit.
+	if got := len(ledger.Blockchain); got != chainBefore {
+		t.Fatalf("hash salah tidak boleh dihitung, chain berubah: before=%d after=%d", chainBefore, got)
+	}
+}
+
+func TestHandleVote_BufferedNonValidatorRejected(t *testing.T) {
+	wallets := setupGossipTest(t, 2)
+	w1 := wallets[0]
+	w2 := wallets[1]
+	exp := ExpectedProposer(1)
+	if w1.AddressEd != exp {
+		w1, w2 = w2, w1
+	}
+
+	rogue := wallet.GenerateWallet()
+	last := ledger.Blockchain[len(ledger.Blockchain)-1]
+	block := makeGossipBlock(t, w1, w2.AddressEd, 1, last.Hash)
+
+	v := makeGossipVote(t, rogue, 1, block.Hash, true)
+	if err := HandleVote(v); err == nil {
+		t.Fatal("non-validator harus ditolak")
+	}
+
+	chainBefore := len(ledger.Blockchain)
+	if _, err := HandleProposal(block, w1); err != nil {
+		t.Fatalf("HandleProposal: %v", err)
+	}
+	if got := len(ledger.Blockchain); got != chainBefore {
+		t.Fatalf("non-validator tidak boleh dihitung, chain berubah: before=%d after=%d", chainBefore, got)
+	}
+}
+
+// ================== TEST: HandleVote race dengan ApplyBlock ==================
+
+func TestHandleVote_ConcurrentWithApplyBlock(t *testing.T) {
+	wallets := setupGossipTest(t, 1)
+	w := wallets[0]
+
+	last := ledger.Blockchain[len(ledger.Blockchain)-1]
+	block := makeGossipBlock(t, w, w.AddressEd, 1, last.Hash)
+	vote := makeGossipVote(t, w, 1, block.Hash, true)
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+
+	go func() {
+		defer wg.Done()
+		_ = ledger.ApplyBlock(block)
+	}()
+
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 1000; i++ {
+			_ = HandleVote(vote)
+		}
+	}()
+
+	wg.Wait()
 }
