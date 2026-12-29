@@ -463,6 +463,6 @@ func ApplyBlock(b Block) error {
 	Blockchain = append(Blockchain, b)
 
 	SaveAllData()
-	SaveVotedHeights()
+	SaveVotedVotes()
 	return nil
 }

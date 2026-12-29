@@ -13,7 +13,7 @@ func resetConsensusTestGlobals() {
 	NonceTable = map[string]int{}
 	Blockchain = []Block{}
 	Validators = []ValidatorDef{}
-	VotedAtHeight = map[int]map[string]bool{}
+	VotedVotes = map[string]map[string]VoteRecord{}
 	Mempool = []Transaction{}
 }
 
@@ -462,40 +462,50 @@ func TestVotedHeights_PersistAfterReload(t *testing.T) {
 
 	InitDB()
 
-	if err := TryVote(5, wallets[0].AddressEd); err != nil {
+	if err := TryVote(5, 0, "precommit", wallets[0].AddressEd, "hash-abc"); err != nil {
 		t.Fatalf("TryVote validator 0: %v", err)
 	}
-	if err := TryVote(5, wallets[1].AddressEd); err != nil {
+	if err := TryVote(5, 0, "precommit", wallets[1].AddressEd, "hash-abc"); err != nil {
 		t.Fatalf("TryVote validator 1: %v", err)
 	}
 
-	// TryVote again on same validator should fail (already voted)
-	if err := TryVote(5, wallets[0].AddressEd); err == nil {
-		t.Fatal("TryVote on already voted validator should fail")
+	// Idempotent retry with same hash should succeed (nil)
+	if err := TryVote(5, 0, "precommit", wallets[0].AddressEd, "hash-abc"); err != nil {
+		t.Fatalf("idempotent TryVote retry should succeed: %v", err)
 	}
 
-	// SaveVotedHeights is called by TryVote internally via Sync write,
+	// Different hash on same (height, round, type) should be rejected (double vote)
+	if err := TryVote(5, 0, "precommit", wallets[0].AddressEd, "hash-xyz"); err == nil {
+		t.Fatal("double vote with different hash should be rejected")
+	}
+
+	// SaveVotedVotes is called by TryVote internally via Sync write,
 	// but call explicitly to match test flow
-	SaveVotedHeights()
+	SaveVotedVotes()
 
 	// Simulate DB close and reopen
 	db.Close()
 	db = nil
 
 	// Clear in-memory
-	VotedMu.Lock()
-	VotedAtHeight = map[int]map[string]bool{}
-	VotedMu.Unlock()
+	VotedVotesMu.Lock()
+	VotedVotes = map[string]map[string]VoteRecord{}
+	VotedVotesMu.Unlock()
 
 	InitDB()
-	LoadVotedHeights()
+	LoadVotedVotes()
 
-	// TryVote on already voted validators should fail (loaded from disk)
-	if err := TryVote(5, wallets[0].AddressEd); err == nil {
-		t.Fatal("validator 0 should be marked as voted after reload")
+	// Setelah reload, suara sama harus sukses (idempotent) karena sudah tercatat di disk
+	if err := TryVote(5, 0, "precommit", wallets[0].AddressEd, "hash-abc"); err != nil {
+		t.Fatalf("validator 0 should be marked as voted after reload: %v", err)
 	}
-	if err := TryVote(5, wallets[1].AddressEd); err == nil {
-		t.Fatal("validator 1 should be marked as voted after reload")
+	if err := TryVote(5, 0, "precommit", wallets[1].AddressEd, "hash-abc"); err != nil {
+		t.Fatalf("validator 1 should be marked as voted after reload: %v", err)
+	}
+
+	// Hash berbeda harus ditolak (double vote) setelah reload
+	if err := TryVote(5, 0, "precommit", wallets[0].AddressEd, "hash-xyz"); err == nil {
+		t.Fatal("double vote with different hash should be rejected after reload")
 	}
 }
 
@@ -721,7 +731,7 @@ func TestTryVote_DBNilError(t *testing.T) {
 		db = nil
 	}
 
-	err := TryVote(1, wallets[0].AddressEd)
+	err := TryVote(1, 0, "precommit", wallets[0].AddressEd, "hash-abc")
 	if err == nil {
 		t.Fatal("TryVote with nil db should return error")
 	}

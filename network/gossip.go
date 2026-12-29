@@ -247,11 +247,13 @@ type proposalRecord struct {
 }
 
 var (
-	proposalMu     sync.Mutex
-	proposals      = map[int]proposalRecord{}
-	votesRecv      = map[int]map[string]ledger.Vote{}
-	votesBuffer    = map[int]map[string]ledger.Vote{}
-	appliedHeights = map[int]bool{}
+	proposalMu        sync.Mutex
+	proposals         = map[int]proposalRecord{}
+	votesRecv         = map[int]map[string]ledger.Vote{}
+	votesBuffer       = map[int]map[string]ledger.Vote{}
+	appliedHeights    = map[int]bool{}
+	pendingProposalMu sync.Mutex
+	pendingProposal   *ledger.Proposal
 )
 
 // SortedValidators returns validators sorted by address for round-robin.
@@ -340,6 +342,9 @@ func processBufferedVotes(height int) {
 			if v.Height != rec.height || v.Hash != rec.hash {
 				continue
 			}
+			if err := ledger.TryVote(v.Height, v.Round, v.Type, v.ValidatorAddr, v.Hash); err != nil {
+				continue
+			}
 			votesRecv[height][addr] = v
 		}
 		delete(votesBuffer, height)
@@ -390,8 +395,14 @@ func HandleProposal(prop ledger.Proposal, w *wallet.Wallet) (ledger.Vote, error)
 		return ledger.Vote{}, fmt.Errorf("invalid block")
 	}
 
-	if err := ledger.TryVote(block.Index, w.AddressEd); err != nil {
+	if err := ledger.TryVote(block.Index, 0, "precommit", w.AddressEd, block.Hash); err != nil {
 		return ledger.Vote{}, fmt.Errorf("try vote: %w", err)
+	}
+
+	// Simpan proposal yang sedang berjalan ke disk sebelum suara dikirim,
+	// agar setelah restart proposer dapat mengirim ulang proposal yang sama.
+	if err := ledger.SavePendingProposal(prop); err != nil {
+		return ledger.Vote{}, fmt.Errorf("save pending proposal: %w", err)
 	}
 
 	sig, err := ledger.SignVote(w, block.Index, 0, "precommit", block.Hash, true)
@@ -419,6 +430,52 @@ func HandleProposal(prop ledger.Proposal, w *wallet.Wallet) (ledger.Vote, error)
 	processBufferedVotes(block.Index)
 
 	return vote, nil
+}
+
+// SetPendingProposal menandai proposal milik node ini yang masih belum di-commit,
+// agar dapat dikirim ulang setelah restart atau saat peer baru bergabung.
+func SetPendingProposal(prop ledger.Proposal) {
+	pendingProposalMu.Lock()
+	pendingProposal = &prop
+	pendingProposalMu.Unlock()
+}
+
+// GetPendingProposal mengembalikan proposal pending jika tingginya cocok,
+// else nil (supaya proposer buat proposal baru bila tinggi sudah berubah).
+func GetPendingProposal(height int) *ledger.Proposal {
+	pendingProposalMu.Lock()
+	defer pendingProposalMu.Unlock()
+	if pendingProposal == nil || pendingProposal.Height != height {
+		return nil
+	}
+	return pendingProposal
+}
+
+// RebroadcastPendingProposal mengirim ulang proposal yang sedang berjalan (jika ada)
+// agar peer yang baru terhubung atau yang terlewat menerima proposal yang sama,
+// bukan blok baru. Digunakan setelah restart dan saat peer baru bergabung.
+func RebroadcastPendingProposal() {
+	pendingProposalMu.Lock()
+	prop := pendingProposal
+	pendingProposalMu.Unlock()
+	if prop == nil {
+		return
+	}
+	if err := BroadcastProposal(*prop); err != nil {
+		fmt.Printf("⚠️ Rebroadcast proposal gagal: %v\n", err)
+	} else {
+		fmt.Printf("🔁 Rebroadcast proposal height %d (hash=%.12s...)\n", prop.Block.Index, prop.Block.Hash)
+	}
+}
+
+// ClearPendingProposal menghapus proposal pending setelah blok ter-commit.
+func ClearPendingProposal() {
+	pendingProposalMu.Lock()
+	pendingProposal = nil
+	pendingProposalMu.Unlock()
+	if err := ledger.ClearPendingProposal(); err != nil {
+		fmt.Printf("⚠️ Clear pending proposal gagal: %v\n", err)
+	}
 }
 
 // TryFinalize checks quorum for height and applies block if reached.
@@ -478,17 +535,19 @@ func TryFinalize(height int) error {
 	delete(votesRecv, height)
 	delete(votesBuffer, height)
 	proposalMu.Unlock()
+	ClearPendingProposal()
 	ledger.RemoveCommittedFromMempool(blockToApply.Transactions)
 	fmt.Printf("✅ Block %d applied via quorum cert (%d/%d YES)\n", blockToApply.Index, yesCount, n)
 	return nil
 }
 
-// HandleVote processes an incoming vote from a peer.
-// It verifies signature, height/hash match against stored proposal,
-// one vote per validator. When quorum reached, builds QuorumCert and
-// applies the block exactly once. appliedHeights and proposal/vote cleanup
-// happen ONLY after ApplyBlock succeeds, so a failed apply leaves the
-// height open for reprocessing.
+// HandleVote memproses suara masuk dari peer.
+// - round wajib 0 dan type wajib "precommit" (string kosong ditolak), termasuk
+//   suara yang masuk buffer sebelum proposal tersimpan.
+// - Suara kedua dengan hash berbeda pada (height, round, type) yang sama
+//   ditolak (double vote). Hash sama boleh dikirim ulang (idempotent).
+// - Suara disimpan ke disk (sync) sebelum diproses lebih lanjut, termasuk saat
+//   buffer, untuk toleransi crash.
 func HandleVote(vote ledger.Vote) error {
 	// Baca tinggi chain di bawah ChainMu terlebih dahulu, sebelum
 	// proposalMu, untuk menghindari data race dan urutan lock yang salah.
@@ -496,10 +555,18 @@ func HandleVote(vote ledger.Vote) error {
 	nextHeight := len(ledger.Blockchain)
 	ledger.ChainMu.Unlock()
 
+	if vote.Round != 0 {
+		return fmt.Errorf("unsupported round %d (only 0)", vote.Round)
+	}
+	if vote.Type != "precommit" {
+		return fmt.Errorf("unsupported vote type %q", vote.Type)
+	}
+
 	proposalMu.Lock()
 	rec, ok := proposals[vote.Height]
+
+	// Jika belum ada proposal, buffer suara untuk tinggi berikutnya saja.
 	if !ok {
-		// Buffer early votes for the next height only.
 		if vote.Height != nextHeight {
 			proposalMu.Unlock()
 			return fmt.Errorf("no proposal for height %d", vote.Height)
@@ -515,19 +582,21 @@ func HandleVote(vote ledger.Vote) error {
 		if votesBuffer[vote.Height] == nil {
 			votesBuffer[vote.Height] = map[string]ledger.Vote{}
 		}
-		// One vote per validator per height.
+		if existing, exists := votesBuffer[vote.Height][vote.ValidatorAddr]; exists {
+			if existing.Hash != vote.Hash {
+				proposalMu.Unlock()
+				return fmt.Errorf("double vote at height %d by %s", vote.Height, vote.ValidatorAddr)
+			}
+			proposalMu.Unlock()
+			return nil // idempotent: kirim ulang suara yang sama
+		}
+		if err := ledger.TryVote(vote.Height, vote.Round, vote.Type, vote.ValidatorAddr, vote.Hash); err != nil {
+			proposalMu.Unlock()
+			return err
+		}
 		votesBuffer[vote.Height][vote.ValidatorAddr] = vote
 		proposalMu.Unlock()
 		return nil
-	}
-
-	if vote.Round != 0 {
-		proposalMu.Unlock()
-		return fmt.Errorf("unsupported round %d (only 0)", vote.Round)
-	}
-	if vote.Type != "precommit" {
-		proposalMu.Unlock()
-		return fmt.Errorf("unsupported vote type %q", vote.Type)
 	}
 
 	if !isValidatorAddr(vote.ValidatorAddr) {
@@ -538,9 +607,13 @@ func HandleVote(vote ledger.Vote) error {
 	if votesRecv[vote.Height] == nil {
 		votesRecv[vote.Height] = map[string]ledger.Vote{}
 	}
-	if _, exists := votesRecv[vote.Height][vote.ValidatorAddr]; exists {
+	if existing, exists := votesRecv[vote.Height][vote.ValidatorAddr]; exists {
+		if existing.Hash != vote.Hash {
+			proposalMu.Unlock()
+			return fmt.Errorf("double vote at height %d by %s", vote.Height, vote.ValidatorAddr)
+		}
 		proposalMu.Unlock()
-		return fmt.Errorf("validator %s already voted at height %d", vote.ValidatorAddr, vote.Height)
+		return nil // idempotent: kirim ulang suara yang sama
 	}
 
 	if !ledger.VerifyVote(vote) {
@@ -551,6 +624,11 @@ func HandleVote(vote ledger.Vote) error {
 	if vote.Height != rec.height || vote.Hash != rec.hash {
 		proposalMu.Unlock()
 		return fmt.Errorf("vote height/hash mismatch")
+	}
+
+	if err := ledger.TryVote(vote.Height, vote.Round, vote.Type, vote.ValidatorAddr, vote.Hash); err != nil {
+		proposalMu.Unlock()
+		return err
 	}
 
 	votesRecv[vote.Height][vote.ValidatorAddr] = vote

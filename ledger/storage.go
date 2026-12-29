@@ -28,7 +28,8 @@ func InitDB() {
 		log.Fatalf("❌ gagal buka DB: %v", err)
 	}
 	fmt.Println("✅ Storage engine initialized")
-	LoadVotedHeights()
+	LoadVotedVotes()
+	LoadPendingProposal()
 }
 
 // ===== BALANCES =====
@@ -97,26 +98,61 @@ func LoadNonceTable() {
 	}
 }
 
-// ===== VOTED HEIGHTS =====
-func SaveVotedHeights() {
+// ===== VOTED VOTES =====
+func SaveVotedVotes() {
 	if db == nil {
 		return
 	}
-	VotedMu.RLock()
-	defer VotedMu.RUnlock()
-	data, _ := json.Marshal(VotedAtHeight)
+	VotedVotesMu.RLock()
+	defer VotedVotesMu.RUnlock()
+	data, _ := json.Marshal(VotedVotes)
 	wo := &opt.WriteOptions{Sync: true}
-	_ = db.Put([]byte("voted_heights"), data, wo)
+	_ = db.Put([]byte("voted_votes"), data, wo)
 }
 
-func LoadVotedHeights() {
+func LoadVotedVotes() {
 	if db == nil {
 		return
 	}
-	data, _ := db.Get([]byte("voted_heights"), nil)
+	data, _ := db.Get([]byte("voted_votes"), nil)
 	if len(data) > 0 {
-		VotedMu.Lock()
-		defer VotedMu.Unlock()
-		_ = json.Unmarshal(data, &VotedAtHeight)
+		VotedVotesMu.Lock()
+		defer VotedVotesMu.Unlock()
+		_ = json.Unmarshal(data, &VotedVotes)
 	}
+}
+
+// ===== PENDING PROPOSAL =====
+func SavePendingProposal(prop Proposal) error {
+	if db == nil {
+		return fmt.Errorf("database not initialized")
+	}
+	data, err := json.Marshal(prop)
+	if err != nil {
+		return err
+	}
+	wo := &opt.WriteOptions{Sync: true}
+	return db.Put([]byte("pending_proposal"), data, wo)
+}
+
+func LoadPendingProposal() (*Proposal, error) {
+	if db == nil {
+		return nil, fmt.Errorf("database not initialized")
+	}
+	data, _ := db.Get([]byte("pending_proposal"), nil)
+	if len(data) == 0 {
+		return nil, nil
+	}
+	var prop Proposal
+	if err := json.Unmarshal(data, &prop); err != nil {
+		return nil, err
+	}
+	return &prop, nil
+}
+
+func ClearPendingProposal() error {
+	if db == nil {
+		return nil
+	}
+	return db.Delete([]byte("pending_proposal"), nil)
 }

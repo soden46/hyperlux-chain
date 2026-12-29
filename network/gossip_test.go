@@ -43,7 +43,7 @@ func setupGossipTest(t *testing.T, n int) []*wallet.Wallet {
 	ledger.NonceTable = map[string]int{}
 	ledger.Blockchain = []ledger.Block{ledger.GenesisBlock()}
 	ledger.Validators = nil
-	ledger.VotedAtHeight = map[int]map[string]bool{}
+	ledger.VotedVotes = map[string]map[string]ledger.VoteRecord{}
 
 	proposalMu.Lock()
 	proposals = map[int]proposalRecord{}
@@ -179,8 +179,16 @@ func TestHandleVote_NoDoubleVote(t *testing.T) {
 	}
 
 	vote := makeGossipVote(t, proposer, 1, block.Hash, true)
-	if err := HandleVote(vote); err == nil {
-		t.Fatal("double vote should be rejected")
+
+	// Suara yang sama (idempotent) harus diterima
+	if err := HandleVote(vote); err != nil {
+		t.Fatalf("idempotent vote retry should succeed: %v", err)
+	}
+
+	// Suara dengan hash berbeda pada height sama harus ditolak (double vote)
+	vote2 := makeGossipVote(t, proposer, 1, "different-hash", true)
+	if err := HandleVote(vote2); err == nil {
+		t.Fatal("double vote with different hash should be rejected")
 	}
 }
 

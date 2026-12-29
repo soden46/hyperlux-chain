@@ -93,54 +93,62 @@ func CommitBlock() {
 		return // bukan giliran node ini untuk proposen
 	}
 
-	// Bersihkan mempool dari tx rusak/duplikat sebelum mengambil snapshot.
-	ledger.PruneMempool()
+	// Jika ada proposal pending pada tinggi yang sama, gunakan ulang (jangan
+	// buat blok baru) agar proposal yang sama dikirim ulang setelah gagal
+	// finalize atau restart.
+	prop := network.GetPendingProposal(height)
+	if prop == nil {
+		// Bersihkan mempool dari tx rusak/duplikat sebelum mengambil snapshot.
+		ledger.PruneMempool()
 
-	// Ambil snapshot mempool TANPA mengubah state
-	snap := ledger.MempoolSnapshot()
-	if len(snap) == 0 {
-		return
-	}
+		// Ambil snapshot mempool TANPA mengubah state
+		snap := ledger.MempoolSnapshot()
+		if len(snap) == 0 {
+			return
+		}
 
-	last := ledger.Blockchain[len(ledger.Blockchain)-1]
-	block := ledger.NewBlock(height, snap, last.Hash, w)
-	sig := w.SignEd([]byte(block.Hash))
-	block.Signature = hex.EncodeToString(sig)
+		last := ledger.Blockchain[len(ledger.Blockchain)-1]
+		block := ledger.NewBlock(height, snap, last.Hash, w)
+		sig := w.SignEd([]byte(block.Hash))
+		block.Signature = hex.EncodeToString(sig)
 
-	prop := ledger.Proposal{
-		Height:     height,
-		Round:      0,
-		ValidRound: -1,
-		Block:      block,
+		prop = &ledger.Proposal{
+			Height:     height,
+			Round:      0,
+			ValidRound: -1,
+			Block:      block,
+		}
+		propSig, err := ledger.SignProposal(w, *prop)
+		if err != nil {
+			fmt.Printf("❌ SignProposal: %v\n", err)
+			return
+		}
+		prop.Signature = propSig
+		network.SetPendingProposal(*prop)
 	}
-	propSig, err := ledger.SignProposal(w, prop)
-	if err != nil {
-		fmt.Printf("❌ SignProposal: %v\n", err)
-		return
-	}
-	prop.Signature = propSig
 
 	// Catat proposal + vote untuk diri sendiri
-	vote, err := network.HandleProposal(prop, w)
+	vote, err := network.HandleProposal(*prop, w)
 	if err != nil {
 		fmt.Printf("❌ HandleProposal: %v\n", err)
 		return
 	}
+	network.SetPendingProposal(*prop)
 
 	// Hitung quorum (termasuk vote sendiri) setelah proposal tercatat.
-	if err := network.TryFinalize(block.Index); err != nil {
+	if err := network.TryFinalize(prop.Block.Index); err != nil {
 		fmt.Printf("⚠️ TryFinalize: %v\n", err)
 	}
 
 	// Siarkan proposal dan vote ke jaringan
-	if err := network.BroadcastProposal(prop); err != nil {
+	if err := network.BroadcastProposal(*prop); err != nil {
 		fmt.Printf("⚠️ Gagal siarkan proposal: %v\n", err)
 	}
 	if err := network.BroadcastVote(vote); err != nil {
 		fmt.Printf("⚠️ Gagal siarkan vote: %v\n", err)
 	}
 
-	fmt.Printf("🎲 Proposer %s height=%d tx=%d\n", w.AddressEd, height, len(snap))
+	fmt.Printf("🎲 Proposer %s height=%d tx=%d\n", w.AddressEd, height, len(prop.Block.Transactions))
 }
 
 // GetLastBlockTime returns seconds since last block wall-clock.

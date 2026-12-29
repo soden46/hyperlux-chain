@@ -187,7 +187,7 @@ func TestValidateBlock_InsufficientBalanceRejected(t *testing.T) {
 func TestInitLedger_UsesGenesisBlock(t *testing.T) {
 	t.Chdir(t.TempDir()) // isolasi DB dari repo
 	resetBlockState()
-	VotedAtHeight = map[int]map[string]bool{}
+	VotedVotes = map[string]map[string]VoteRecord{}
 	Blockchain = []Block{} // kosongkan untuk memicu pembuatan genesis
 
 	t.Cleanup(func() {
@@ -221,7 +221,7 @@ func TestInitLedger_UsesGenesisBlock(t *testing.T) {
 func TestInitLedger_Idempotent(t *testing.T) {
 	t.Chdir(t.TempDir()) // isolasi DB dari repo
 	resetBlockState()
-	VotedAtHeight = map[int]map[string]bool{}
+	VotedVotes = map[string]map[string]VoteRecord{}
 	Blockchain = []Block{}
 
 	t.Cleanup(func() {

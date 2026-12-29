@@ -64,46 +64,74 @@ func GetMempoolSize() int {
 	return len(Mempool)
 }
 
-// ================= Vote tracking per height =================
+// ================= Vote tracking per (height, round, type) =================
+
+// VoteRecord mencatat suara satu validator pada (height, round, type) dengan
+// hash yang disetujui, untuk deteksi double vote dan pemulihan setelah crash.
+type VoteRecord struct {
+	Hash   string `json:"hash"`
+	Round  int    `json:"round"`
+	Type   string `json:"type"`
+	Yes    bool   `json:"yes"`
+}
 
 var (
-	VotedAtHeight = map[int]map[string]bool{}
-	VotedMu       sync.RWMutex
+	VotedVotes    = map[string]map[string]VoteRecord{} // key "height|round|type" -> addr -> VoteRecord
+	VotedVotesMu  sync.RWMutex
 )
 
-// TryVote atomically records a validator's vote at the given height.
-// Returns error if already voted. On success, persists to LevelDB with Sync:true
-// before returning nil. Failed write means vote is not recorded.
-func TryVote(height int, addr string) error {
-	VotedMu.Lock()
-	defer VotedMu.Unlock()
+func voteKey(height, round int, voteType string) string {
+	return fmt.Sprintf("%d|%d|%s", height, round, voteType)
+}
 
-	if VotedAtHeight[height] == nil {
-		VotedAtHeight[height] = map[string]bool{}
+// TryVote mencatat suara validator pada (height, round, type) dengan hash.
+// - Suara pertama: dicatat + disinkronkan ke disk sebelum kembali sukses.
+// - Kirim ulang hash yang sama: idempotensi, kembali nil.
+// - Suara kedua dengan hash BEDA pada (height, round, type) sama: ditolak (double vote).
+// Persistensi dilakukan dengan LevelDB Sync:true sebelum mengembalikan nil,
+// sehingga suara tahan crash sebelum disiarkan ke jaringan.
+func TryVote(height, round int, voteType, addr, hash string) error {
+	VotedVotesMu.Lock()
+	defer VotedVotesMu.Unlock()
+
+	key := voteKey(height, round, voteType)
+	if VotedVotes[key] == nil {
+		VotedVotes[key] = map[string]VoteRecord{}
 	}
-	if VotedAtHeight[height][addr] {
-		return fmt.Errorf("already voted at height %d", height)
+	if rec, ok := VotedVotes[key][addr]; ok {
+		if rec.Hash == hash {
+			return nil // idempotent: kirim ulang suara yang sama
+		}
+		return fmt.Errorf("double vote at %s by %s: %s vs %s", key, addr, rec.Hash, hash)
 	}
 
-	// Tentatively mark voted
-	VotedAtHeight[height][addr] = true
-
-	// Persist to LevelDB with Sync:true before returning success
-	data, err := json.Marshal(VotedAtHeight)
-	if err != nil {
-		delete(VotedAtHeight[height], addr)
-		return fmt.Errorf("marshal voted heights: %w", err)
-	}
+	VotedVotes[key][addr] = VoteRecord{Hash: hash, Round: round, Type: voteType, Yes: true}
 
 	if db == nil {
 		return fmt.Errorf("database not initialized")
 	}
-
+	data, err := json.Marshal(VotedVotes)
+	if err != nil {
+		delete(VotedVotes[key], addr)
+		return fmt.Errorf("marshal voted votes: %w", err)
+	}
 	wo := &opt.WriteOptions{Sync: true}
-	if err := db.Put([]byte("voted_heights"), data, wo); err != nil {
-		// Failed write: rollback in-memory vote
-		delete(VotedAtHeight[height], addr)
+	if err := db.Put([]byte("voted_votes"), data, wo); err != nil {
+		delete(VotedVotes[key], addr)
 		return fmt.Errorf("persist vote: %w", err)
 	}
 	return nil
+}
+
+// persistVotedVotesLocked assumes VotedVotesMu sudah di-tahan pemanggil.
+func persistVotedVotesLocked() error {
+	if db == nil {
+		return nil
+	}
+	data, err := json.Marshal(VotedVotes)
+	if err != nil {
+		return err
+	}
+	wo := &opt.WriteOptions{Sync: true}
+	return db.Put([]byte("voted_votes"), data, wo)
 }

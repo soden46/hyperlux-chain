@@ -21,7 +21,7 @@ func setupConsensusTest(t *testing.T, n int) []*wallet.Wallet {
 	ledger.NonceTable = map[string]int{}
 	ledger.Blockchain = []ledger.Block{ledger.GenesisBlock()}
 	ledger.Validators = nil
-	ledger.VotedAtHeight = map[int]map[string]bool{}
+	ledger.VotedVotes = map[string]map[string]ledger.VoteRecord{}
 
 	network.ProposalMuResetForTest()
 	network.VotesRecvResetForTest()
