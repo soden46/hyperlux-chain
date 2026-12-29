@@ -83,6 +83,12 @@ func RunCLI() int {
 		handleWalletBulk()
 	case "metrics":
 		handleMetrics()
+	case "height":
+		if err := ledger.LoadAllData(); err != nil {
+			fmt.Println("❌ gagal memuat state:", err)
+			return 1
+		}
+		handleMetrics()
 	case "commit":
 		handleCommit()
 	case "airdrop":
@@ -124,6 +130,7 @@ func printUsage() {
 	fmt.Println(" - stress-and-commit <walletCount> <perWallet> <intervalSeconds>")
 	fmt.Println(" - wallet-bulk <count>")
 	fmt.Println(" - metrics                - Menampilkan metrik blockchain")
+	fmt.Println(" - height                 - Tampilkan tinggi dan hash blok terakhir")
 	fmt.Println(" - commit                 - Memaksa commit block sekali")
 	fmt.Println(" - airdrop <amount> <folder>")
 	fmt.Println(" - fix-validators         - Memperbaiki data validator")

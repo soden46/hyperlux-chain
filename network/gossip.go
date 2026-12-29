@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"sort"
 	"sync"
+	"time"
 
 	"github.com/soden46/hyperlux-chain/ledger"
 	"github.com/soden46/hyperlux-chain/wallet"
@@ -254,6 +256,7 @@ var (
 	appliedHeights    = map[int]bool{}
 	pendingProposalMu sync.Mutex
 	pendingProposal   *ledger.Proposal
+	pendingVote       *ledger.Vote
 )
 
 // SortedValidators returns validators sorted by address for round-robin.
@@ -427,12 +430,15 @@ func HandleProposal(prop ledger.Proposal, w *wallet.Wallet) (ledger.Vote, error)
 	votesRecv[block.Index][w.AddressEd] = vote
 	proposalMu.Unlock()
 
+	// Simpan vote pending ke cache untuk rebroadcast setelah restart
+	SetPendingVote(vote)
+
 	processBufferedVotes(block.Index)
 
 	return vote, nil
 }
 
-// SetPendingProposal menandai proposal milik node ini yang masih belum di-commit,
+// SetPendingProposal menyimpan proposal pending ke cache network,
 // agar dapat dikirim ulang setelah restart atau saat peer baru bergabung.
 func SetPendingProposal(prop ledger.Proposal) {
 	pendingProposalMu.Lock()
@@ -440,42 +446,121 @@ func SetPendingProposal(prop ledger.Proposal) {
 	pendingProposalMu.Unlock()
 }
 
-// GetPendingProposal mengembalikan proposal pending jika tingginya cocok,
-// else nil (supaya proposer buat proposal baru bila tinggi sudah berubah).
-func GetPendingProposal(height int) *ledger.Proposal {
+// SetPendingVote menyimpan vote pending ke cache network.
+func SetPendingVote(vote ledger.Vote) {
+	pendingProposalMu.Lock()
+	pendingVote = &vote
+	pendingProposalMu.Unlock()
+}
+
+// GetPendingProposal mengembalikan proposal dan vote pending jika tingginya cocok,
+// else nil, nil (supaya proposer buat proposal baru bila tinggi sudah berubah).
+func GetPendingProposal(height int) (*ledger.Proposal, *ledger.Vote) {
 	pendingProposalMu.Lock()
 	defer pendingProposalMu.Unlock()
 	if pendingProposal == nil || pendingProposal.Height != height {
-		return nil
+		return nil, nil
 	}
-	return pendingProposal
+	return pendingProposal, pendingVote
 }
 
-// RebroadcastPendingProposal mengirim ulang proposal yang sedang berjalan (jika ada)
-// agar peer yang baru terhubung atau yang terlewat menerima proposal yang sama,
-// bukan blok baru. Digunakan setelah restart dan saat peer baru bergabung.
-func RebroadcastPendingProposal() {
-	pendingProposalMu.Lock()
-	prop := pendingProposal
-	pendingProposalMu.Unlock()
+// InitPendingProposalFromDB memuat pending proposal dari DB ke cache network saat startup.
+// - Verifikasi signature; kalau invalid, node gagal start.
+// - Kalau height sudah commit, hapus dari DB dan memory.
+// - Data rusak (signature gagal) = node gagal start, jangan diabaikan.
+func InitPendingProposalFromDB() {
+	prop := ledger.PendingProposal
 	if prop == nil {
 		return
 	}
+
+	// Verifikasi signature proposal
+	if !ledger.VerifyProposal(*prop) {
+		log.Fatalf("❌ Pending proposal signature invalid (height=%d, hash=%.12s...); data rusak, node gagal start",
+			prop.Height, prop.Block.Hash)
+	}
+
+	// Cek apakah height sudah commit di chain
+	ledger.ChainMu.Lock()
+	chainHeight := len(ledger.Blockchain)
+	ledger.ChainMu.Unlock()
+	if prop.Height < chainHeight {
+		// Sudah commit, hapus pending proposal
+		if err := ledger.ClearPendingProposal(); err != nil {
+			log.Fatalf("❌ Gagal hapus pending proposal yang sudah commit: %v", err)
+		}
+		ledger.PendingProposal = nil
+		fmt.Printf("🗑️ Pending proposal height %d sudah commit, dihapus\n", prop.Height)
+		return
+	}
+
+	// Pasang ke cache network
+	pendingProposalMu.Lock()
+	pendingProposal = prop
+	pendingProposalMu.Unlock()
+
+	fmt.Printf("📥 Pending proposal dimuat dari DB: height=%d hash=%.12s...\n", prop.Height, prop.Block.Hash)
+}
+
+// RebroadcastPending mengirim ulang proposal dan vote yang sedang pending
+// secara berkala hingga blok ter-commit. Digunakan setelah restart dan
+// saat peer baru bergabung.
+func RebroadcastPending() {
+	pendingProposalMu.Lock()
+	prop := pendingProposal
+	vote := pendingVote
+	pendingProposalMu.Unlock()
+
+	if prop == nil {
+		return
+	}
+
+	// Siarkan proposal
 	if err := BroadcastProposal(*prop); err != nil {
 		fmt.Printf("⚠️ Rebroadcast proposal gagal: %v\n", err)
-	} else {
-		fmt.Printf("🔁 Rebroadcast proposal height %d (hash=%.12s...)\n", prop.Block.Index, prop.Block.Hash)
+		return
 	}
+
+	// Re-sign dan siarkan vote jika punya wallet lokal
+	if vote != nil {
+		w := nodeWallet()
+		if w != nil {
+			sig, err := ledger.SignVote(w, vote.Height, vote.Round, vote.Type, vote.Hash, vote.Yes)
+			if err != nil {
+				fmt.Printf("⚠️ Re-sign vote gagal: %v\n", err)
+				return
+			}
+			vote.Signature = sig
+			if err := BroadcastVote(*vote); err != nil {
+				fmt.Printf("⚠️ Rebroadcast vote gagal: %v\n", err)
+			}
+		}
+	}
+
+	fmt.Printf("🔁 Rebroadcast pending height=%d hash=%.12s...\n", prop.Block.Index, prop.Block.Hash)
 }
 
 // ClearPendingProposal menghapus proposal pending setelah blok ter-commit.
 func ClearPendingProposal() {
 	pendingProposalMu.Lock()
 	pendingProposal = nil
+	pendingVote = nil
 	pendingProposalMu.Unlock()
 	if err := ledger.ClearPendingProposal(); err != nil {
 		fmt.Printf("⚠️ Clear pending proposal gagal: %v\n", err)
 	}
+}
+
+// StartRebroadcastLoop menjalankan rebroadcast proposal + vote pending
+// secara berkala hingga blok ter-commit.
+func StartRebroadcastLoop() {
+	go func() {
+		ticker := time.NewTicker(2 * time.Second)
+		defer ticker.Stop()
+		for range ticker.C {
+			RebroadcastPending()
+		}
+	}()
 }
 
 // TryFinalize checks quorum for height and applies block if reached.

@@ -21,6 +21,7 @@ func TestMain(m *testing.M) {
 }
 
 func cleanupDirs() {
+	ledger.CloseDBForTest()
 	wd, _ := os.Getwd()
 	dirs := []string{
 		filepath.Join(wd, "hyperlux_db"),
@@ -572,5 +573,127 @@ func TestHandleVote_BufferRejectsBadRoundAndType(t *testing.T) {
 	v2.Type = ""
 	if err := HandleVote(v2); err == nil {
 		t.Fatal("type kosong harus ditolak (termasuk buffer)")
+	}
+}
+
+// ================== TEST 4b: proposer restart -> proposal hash sama -> commit ==================
+
+func TestHandleProposal_Restart_SameProposalReused(t *testing.T) {
+	wallets := setupGossipTest(t, 3)
+
+	exp := ExpectedProposer(1)
+	proposer := findWalletByAddr(wallets, exp)
+
+	block := makeGossipBlock(t, proposer, wallets[1].AddressEd, 1, ledger.Blockchain[0].Hash)
+	prop := signedProposal(proposer, block)
+	if _, err := HandleProposal(prop, proposer); err != nil {
+		t.Fatalf("HandleProposal (sebelum restart): %v", err)
+	}
+
+	// Simulasi restart: tutup DB, buka lagi
+	ledger.CloseDBForTest()
+	ledger.InitDB()
+
+	// Pasang pending proposal dari DB ke cache network (mirip startup)
+	ledger.PendingProposal = &prop
+	InitPendingProposalFromDB()
+
+	// Hapus semua memori network (simulasi restart)
+	proposalMu.Lock()
+	proposals = map[int]proposalRecord{}
+	votesRecv = map[int]map[string]ledger.Vote{}
+	votesBuffer = map[int]map[string]ledger.Vote{}
+	appliedHeights = map[int]bool{}
+	proposalMu.Unlock()
+	pendingProposalMu.Lock()
+	pendingProposal = nil
+	pendingVote = nil
+	pendingProposalMu.Unlock()
+
+	// Muat ulang ke cache
+	InitPendingProposalFromDB()
+
+	// Verifikasi proposal dengan hash SAMA kembali ke cache
+	gotProp, _ := GetPendingProposal(1)
+	if gotProp == nil {
+		t.Fatal("pending proposal harus dimuat dari DB setelah restart")
+	}
+	if gotProp.Block.Hash != block.Hash {
+		t.Fatalf("proposal hash berubah setelah restart: got=%s want=%s", gotProp.Block.Hash, block.Hash)
+	}
+
+	// Proposer memproses ulang proposal setelah restart
+	if _, err := HandleProposal(*gotProp, proposer); err != nil {
+		t.Fatalf("HandleProposal (setelah restart): %v", err)
+	}
+
+	// Validator lain vote
+	chainBefore := len(ledger.Blockchain)
+	for _, w := range wallets {
+		if w.AddressEd == proposer.AddressEd {
+			continue
+		}
+		vote := makeGossipVote(t, w, 1, block.Hash, true)
+		if err := HandleVote(vote); err != nil {
+			t.Fatalf("HandleVote: %v", err)
+		}
+	}
+
+	if len(ledger.Blockchain) != chainBefore+1 {
+		t.Fatalf("block harus di-commit setelah restart: got=%d want=%d", len(ledger.Blockchain), chainBefore+1)
+	}
+}
+
+// ================== TEST 4c: vote pertama hilang -> kirim ulang -> commit ==================
+
+func TestHandleVote_VoteLost_ResendCommit(t *testing.T) {
+	wallets := setupGossipTest(t, 3)
+
+	exp := ExpectedProposer(1)
+	proposer := findWalletByAddr(wallets, exp)
+
+	block := makeGossipBlock(t, proposer, wallets[1].AddressEd, 1, ledger.Blockchain[0].Hash)
+	if _, err := HandleProposal(signedProposal(proposer, block), proposer); err != nil {
+		t.Fatalf("HandleProposal: %v", err)
+	}
+
+	// Cari validator non-proposer untuk simulate vote hilang
+	var nonProposer1, nonProposer2 *wallet.Wallet
+	for _, w := range wallets {
+		if w.AddressEd == proposer.AddressEd {
+			continue
+		}
+		if nonProposer1 == nil {
+			nonProposer1 = w
+		} else {
+			nonProposer2 = w
+		}
+	}
+
+	// nonProposer1 vote (rekam ke DB melalui TryVote)
+	vote1 := makeGossipVote(t, nonProposer1, 1, block.Hash, true)
+	if err := HandleVote(vote1); err != nil {
+		t.Fatalf("HandleVote non-proposer 1: %v", err)
+	}
+
+	// Simulasi kehilangan vote dari memori (masih ada di DB)
+	proposalMu.Lock()
+	delete(votesRecv[1], nonProposer1.AddressEd)
+	proposalMu.Unlock()
+
+	// nonProposer1 kirim ulang suara yang sama -> harus diterima (idempotent via DB)
+	if err := HandleVote(vote1); err != nil {
+		t.Fatalf("kirim ulang suara sama harus diterima: %v", err)
+	}
+
+	// nonProposer2 vote -> quorum tercapai, commit
+	chainBefore := len(ledger.Blockchain)
+	vote2 := makeGossipVote(t, nonProposer2, 1, block.Hash, true)
+	if err := HandleVote(vote2); err != nil {
+		t.Fatalf("HandleVote non-proposer 2: %v", err)
+	}
+
+	if len(ledger.Blockchain) != chainBefore+1 {
+		t.Fatalf("block harus di-commit setelah vote ulang: got=%d want=%d", len(ledger.Blockchain), chainBefore+1)
 	}
 }

@@ -83,6 +83,7 @@ func StartAPI() error {
 	mux.HandleFunc("/nonce", handleNonce)
 	mux.HandleFunc("/tx", handleTx)
 	mux.HandleFunc("/mempool", handleMempool)
+	mux.HandleFunc("/height", handleHeight)
 
 	srv := &http.Server{
 		Addr:              addr,
@@ -169,6 +170,31 @@ func handleTx(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(http.StatusAccepted)
 	_ = json.NewEncoder(w).Encode(txAcceptedResponse{Hash: ledger.HashTransaction(tx)})
+}
+
+// heightResponse adalah respons GET /height.
+type heightResponse struct {
+	Height int    `json:"height"`
+	LastHash string `json:"last_hash"`
+}
+
+// mux.HandleFunc("/height", handleHeight)
+// handleHeight mengembalikan tinggi chain dan hash blok terakhir.
+func handleHeight(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	ledger.ChainMu.Lock()
+	height := len(ledger.Blockchain)
+	lastHash := ""
+	if height > 0 {
+		lastHash = ledger.Blockchain[height-1].Hash
+	}
+	ledger.ChainMu.Unlock()
+
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(heightResponse{Height: height, LastHash: lastHash})
 }
 
 // handleMempool mengembalikan ukuran mempool saat ini.

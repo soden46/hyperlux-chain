@@ -13,9 +13,14 @@ import (
 var (
 	db   *leveldb.DB
 	dbMu sync.Mutex
+
+	// PendingProposal holds the proposal loaded from disk at startup,
+	// sehingga network package dapat memasangnya ke cache saat node nyalakan.
+	PendingProposal *Proposal
 )
 
-// InitDB buka LevelDB satu kali
+// InitDB buka LevelDB dan muat state vote + pending proposal dari disk.
+// Data rusak = node gagal start (log.Fatal), jangan diabaikan.
 func InitDB() {
 	dbMu.Lock()
 	defer dbMu.Unlock()
@@ -28,8 +33,14 @@ func InitDB() {
 		log.Fatalf("❌ gagal buka DB: %v", err)
 	}
 	fmt.Println("✅ Storage engine initialized")
-	LoadVotedVotes()
-	LoadPendingProposal()
+	if err := LoadVotedVotes(); err != nil {
+		log.Fatalf("❌ gagal memuat voted votes dari DB (data rusak): %v", err)
+	}
+	prop, err := LoadPendingProposal()
+	if err != nil {
+		log.Fatalf("❌ gagal memuat pending proposal dari DB (data rusak): %v", err)
+	}
+	PendingProposal = prop
 }
 
 // ===== BALANCES =====
@@ -99,27 +110,41 @@ func LoadNonceTable() {
 }
 
 // ===== VOTED VOTES =====
-func SaveVotedVotes() {
+func SaveVotedVotes() error {
 	if db == nil {
-		return
+		return fmt.Errorf("database not initialized")
 	}
 	VotedVotesMu.RLock()
 	defer VotedVotesMu.RUnlock()
-	data, _ := json.Marshal(VotedVotes)
+	data, err := json.Marshal(VotedVotes)
+	if err != nil {
+		return fmt.Errorf("marshal voted votes: %w", err)
+	}
 	wo := &opt.WriteOptions{Sync: true}
-	_ = db.Put([]byte("voted_votes"), data, wo)
+	if err := db.Put([]byte("voted_votes"), data, wo); err != nil {
+		return fmt.Errorf("persist voted votes: %w", err)
+	}
+	return nil
 }
 
-func LoadVotedVotes() {
+func LoadVotedVotes() error {
 	if db == nil {
-		return
+		return fmt.Errorf("database not initialized")
 	}
-	data, _ := db.Get([]byte("voted_votes"), nil)
-	if len(data) > 0 {
-		VotedVotesMu.Lock()
-		defer VotedVotesMu.Unlock()
-		_ = json.Unmarshal(data, &VotedVotes)
+	data, err := db.Get([]byte("voted_votes"), nil)
+	if err != nil {
+		// Key tidak ditemukan = tidak ada data yang tersimpan, bukan error
+		return nil
 	}
+	if len(data) == 0 {
+		return nil
+	}
+	VotedVotesMu.Lock()
+	defer VotedVotesMu.Unlock()
+	if err := json.Unmarshal(data, &VotedVotes); err != nil {
+		return fmt.Errorf("parse voted votes: %w", err)
+	}
+	return nil
 }
 
 // ===== PENDING PROPOSAL =====
@@ -155,4 +180,14 @@ func ClearPendingProposal() error {
 		return nil
 	}
 	return db.Delete([]byte("pending_proposal"), nil)
+}
+
+// CloseDBForTest menutup DB untuk pengujian simulasi restart node.
+func CloseDBForTest() {
+	dbMu.Lock()
+	defer dbMu.Unlock()
+	if db != nil {
+		_ = db.Close()
+		db = nil
+	}
 }

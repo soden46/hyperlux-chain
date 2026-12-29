@@ -463,6 +463,8 @@ func ApplyBlock(b Block) error {
 	Blockchain = append(Blockchain, b)
 
 	SaveAllData()
-	SaveVotedVotes()
+	if err := SaveVotedVotes(); err != nil {
+		fmt.Printf("⚠️ SaveVotedVotes: %v\n", err)
+	}
 	return nil
 }

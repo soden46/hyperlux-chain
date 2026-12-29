@@ -96,7 +96,7 @@ func CommitBlock() {
 	// Jika ada proposal pending pada tinggi yang sama, gunakan ulang (jangan
 	// buat blok baru) agar proposal yang sama dikirim ulang setelah gagal
 	// finalize atau restart.
-	prop := network.GetPendingProposal(height)
+	prop, _ := network.GetPendingProposal(height)
 	if prop == nil {
 		// Bersihkan mempool dari tx rusak/duplikat sebelum mengambil snapshot.
 		ledger.PruneMempool()
@@ -134,6 +134,7 @@ func CommitBlock() {
 		return
 	}
 	network.SetPendingProposal(*prop)
+	network.SetPendingVote(vote)
 
 	// Hitung quorum (termasuk vote sendiri) setelah proposal tercatat.
 	if err := network.TryFinalize(prop.Block.Index); err != nil {

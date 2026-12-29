@@ -153,6 +153,12 @@ func InitNetwork() {
 	// Gossip handlers (local-only bila P2P mati)
 	StartGossip()
 
+	// Muat pending proposal dari DB ke cache network (untuk crash/restart safety)
+	InitPendingProposalFromDB()
+
+	// Rebroadcast proposal + vote pending secara berkala hingga commit
+	StartRebroadcastLoop()
+
 	// Partitioned TX ingress
 	startIngress()
 
